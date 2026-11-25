@@ -1,5 +1,5 @@
 "use client";
-
+import DayBadge from "./DayBadge";
 import { dayDate } from "@/app/lib/dayDate";
 import { lineColor } from "@/app/lib/lineColors";
 
@@ -37,13 +37,7 @@ export default function DayTabs({
                 : "text-ink-2 hover:bg-board"
             }`}
           >
-            <span
-              style={{ backgroundColor: lineColor(day) }}
-              className="flex h-7 w-7 items-center justify-center rounded-full font-num text-base font-bold text-white"
-            >
-              {day}
-            </span>
-            第 {day} 天
+            <DayBadge day={day} />第 {day} 天
             <span className="font-num text-ink-2">
               {dayDate(startDate, day)}
             </span>

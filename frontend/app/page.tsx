@@ -3,7 +3,7 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import Link from "next/link";
 import { useEffect, useState } from "react";
-
+import toast from "react-hot-toast";
 import AttractionCard from "@/app/components/AttractionCard";
 import HomeHero from "./components/HomeHero";
 
@@ -80,6 +80,8 @@ export default function Home() {
     mutationFn: (destinationId: number) => addTripPlace(tripId!, destinationId),
     onSuccess: () =>
       queryClient.invalidateQueries({ queryKey: ["tripPlaces", tripId] }),
+    // 出錯了：跳通知。卡片可能在很下面，標題列旁的錯誤訊息看不到
+    onError: (error) => toast.error(error.message),
   });
 
   // 每張卡片右下角的按鈕
@@ -172,12 +174,6 @@ export default function Home() {
               )}
             </div>
           </div>
-
-          {addPlace.isError && (
-            <p className="mb-4 rounded-md border-l-4 border-[#E5302F] bg-board p-3 text-sm">
-              {addPlace.error.message}
-            </p>
-          )}
 
           <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
             {data.destinations.map((d) => (

@@ -42,26 +42,26 @@ export default function LoginPage() {
   }
 
   return (
-    <main className="mx-auto max-w-sm p-6">
-      <h1 className="mb-6 text-3xl font-bold">{isLogin ? "登入" : "註冊"}</h1>
+    <main className="mx-auto max-w-sm px-4 py-12">
+      <h1 className="text-3xl font-black">{isLogin ? "登入" : "註冊"}</h1>
 
       <form
         onSubmit={handleSubmit}
-        className="flex flex-col gap-4 rounded-xl bg-white p-6 shadow"
+        className="mt-6 flex flex-col gap-4 rounded-md border border-rule bg-board p-6"
       >
         {!isLogin && (
-          <label className="flex flex-col gap-1 text-sm">
+          <label className="flex flex-col gap-1 text-sm font-bold">
             名字
             <input
               value={name}
               onChange={(e) => setName(e.target.value)}
               required
               maxLength={30}
-              className="rounded-lg border border-gray-300 px-3 py-2"
+              className="field font-normal"
             />
           </label>
         )}
-        <label className="flex flex-col gap-1 text-sm">
+        <label className="flex flex-col gap-1 text-sm font-bold">
           Email
           <input
             type="email"
@@ -69,10 +69,10 @@ export default function LoginPage() {
             onChange={(e) => setEmail(e.target.value)}
             required
             autoComplete="email"
-            className="rounded-lg border border-gray-300 px-3 py-2"
+            className="field font-normal"
           />
         </label>
-        <label className="flex flex-col gap-1 text-sm">
+        <label className="flex flex-col gap-1 text-sm font-bold">
           {isLogin ? "密碼" : "密碼（至少 8 個字）"}
           <input
             type="password"
@@ -82,29 +82,29 @@ export default function LoginPage() {
             minLength={isLogin ? undefined : 8}
             maxLength={128}
             autoComplete={isLogin ? "current-password" : "new-password"}
-            className="rounded-lg border border-gray-300 px-3 py-2"
+            className="field font-normal"
           />
         </label>
 
         {submit.isError && (
-          <p className="text-sm text-red-600">{submit.error.message}</p>
+          <p className="text-sm text-[#E5302F]">{submit.error.message}</p>
         )}
 
         <button
           type="submit"
           disabled={submit.isPending}
-          className="rounded-lg bg-blue-600 px-6 py-2 font-semibold text-white hover:bg-blue-700 disabled:bg-gray-400"
+          className="rounded-md bg-ink px-6 py-2.5 font-bold text-white hover:bg-ink/85 disabled:opacity-50"
         >
           {submit.isPending ? "處理中…" : isLogin ? "登入" : "註冊"}
         </button>
       </form>
 
-      <p className="mt-4 text-center text-sm text-gray-500">
+      <p className="mt-4 text-center text-sm text-ink-2">
         {isLogin ? "還沒有帳號？" : "已經有帳號了？"}
         <button
           type="button"
           onClick={switchMode}
-          className="text-blue-600 hover:underline"
+          className="font-bold text-ink underline"
         >
           {isLogin ? "註冊" : "登入"}
         </button>

@@ -26,17 +26,17 @@ export default function ShareBox({ trip }: { trip: Trip }) {
 
   if (!trip.share_token) {
     return (
-      <div className="flex items-center gap-3 text-sm">
+      <div className="flex flex-wrap items-center gap-3 text-sm">
         <button
           type="button"
           onClick={() => share.mutate()}
           disabled={share.isPending}
-          className="rounded-full border border-blue-600 px-4 py-1 font-semibold text-blue-600 hover:bg-blue-50 disabled:opacity-50"
+          className="rounded-full border-2 border-ink px-4 py-1 font-bold hover:bg-ink hover:text-white disabled:opacity-50"
         >
           {share.isPending ? "產生中…" : "產生分享連結"}
         </button>
         {share.isError && (
-          <span className="text-red-600">{share.error.message}</span>
+          <span className="text-[#E5302F]">{share.error.message}</span>
         )}
       </div>
     );
@@ -58,19 +58,19 @@ export default function ShareBox({ trip }: { trip: Trip }) {
   }
 
   return (
-    <div className="flex flex-wrap items-center gap-2 rounded-lg bg-green-50 p-3 text-sm">
-      <span className="font-semibold text-green-800">分享中：</span>
+    <div className="flex flex-wrap items-center gap-2 rounded-md border border-rule bg-board p-3 text-sm">
+      <span className="font-bold">分享中</span>
       <input
         readOnly
         value={url}
         onFocus={(e) => e.target.select()}
         aria-label="分享連結"
-        className="min-w-0 flex-1 rounded border border-green-200 bg-white px-2 py-1"
+        className="min-w-48 flex-1 rounded-md border border-rule bg-platform px-2 py-1 font-num text-ink-2"
       />
       <button
         type="button"
         onClick={copy}
-        className="rounded-full bg-green-600 px-3 py-1 font-semibold text-white hover:bg-green-700"
+        className="rounded-full bg-ink px-3 py-1 font-bold text-white hover:bg-ink/85"
       >
         {copied ? "已複製 ✓" : "複製"}
       </button>
@@ -78,7 +78,7 @@ export default function ShareBox({ trip }: { trip: Trip }) {
         href={url}
         target="_blank"
         rel="noreferrer"
-        className="text-green-700 hover:underline"
+        className="font-bold hover:underline"
       >
         打開看看
       </a>
@@ -86,7 +86,7 @@ export default function ShareBox({ trip }: { trip: Trip }) {
         type="button"
         onClick={handleStop}
         disabled={stop.isPending}
-        className="px-2 text-gray-500 hover:text-red-600 disabled:opacity-50"
+        className="px-2 text-ink-2 hover:text-[#E5302F] disabled:opacity-50"
       >
         停止分享
       </button>

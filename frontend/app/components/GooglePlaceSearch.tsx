@@ -54,23 +54,24 @@ export default function GooglePlaceSearch({ tripId }: Props) {
         value={text}
         onChange={(e) => setText(e.target.value)}
         placeholder="用 Google 找景點，例如：金閣寺"
-        className="w-full rounded-lg border border-gray-300 px-3 py-2 text-sm"
+        aria-label="用 Google 找景點"
+        className="field w-full text-sm"
       />
       {addPlace.isError && (
-        <p className="mt-1 text-sm text-red-600">{addPlace.error.message}</p>
+        <p className="mt-1 text-sm text-[#E5302F]">{addPlace.error.message}</p>
       )}
       {suggestQuery.isError && (
-        <p className="mt-1 text-sm text-red-600">
+        <p className="mt-1 text-sm text-[#E5302F]">
           {suggestQuery.error.message}
         </p>
       )}
       {keyword.length >= 2 && (
-        <ul className="mt-2 flex flex-col gap-1 rounded-lg border border-gray-200 p-1">
+        <ul className="mt-2 flex flex-col rounded-md border border-rule p-1">
           {suggestQuery.isPending && (
-            <li className="px-3 text-sm text-gray-500">搜尋中…</li>
+            <li className="px-3 py-2 text-sm text-ink-2">搜尋中…</li>
           )}
           {suggestQuery.data?.length === 0 && (
-            <li className="px-3 text-sm text-gray-500">找不到符合的地點</li>
+            <li className="px-3 py-2 text-sm text-ink-2">找不到符合的地點</li>
           )}
           {suggestQuery.data?.map((s) => (
             <li key={s.google_place_id}>
@@ -78,10 +79,10 @@ export default function GooglePlaceSearch({ tripId }: Props) {
                 type="button"
                 onClick={() => addPlace.mutate(s.google_place_id)}
                 disabled={inPool.has(s.google_place_id) || addPlace.isPending}
-                className="w-full rounded-lg px-3 py-2 text-left hover:bg-blue-50 disabled:cursor-default disabled:hover:bg-transparent"
+                className="w-full rounded-md px-3 py-2 text-left hover:bg-platform disabled:cursor-default disabled:hover:bg-transparent"
               >
-                <span className="block text-sm font-semibold">{s.name}</span>
-                <span className="block text-xs text-gray-500">
+                <span className="block text-sm font-bold">{s.name}</span>
+                <span className="block text-xs text-ink-2">
                   {inPool.has(s.google_place_id) ? "✓ 已在景點池" : s.detail}
                 </span>
               </button>

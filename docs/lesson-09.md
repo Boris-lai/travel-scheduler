@@ -1,6 +1,6 @@
 # 第 9 課：畫面美化（路線圖風格）
 
-> **狀態**：第 1 段（站牌和路線色）✅ ／ 第 2 段（首頁）✅ ／ 第 3 段（景點照片）✅ ／ 插曲（搜尋比對）✅ ／ 第 4 段（編輯頁）⏳
+> **狀態**：第 1 段（站牌和路線色）✅ ／ 第 2 段（首頁）✅ ／ 第 3 段（景點照片）✅ ／ 插曲（搜尋比對）✅ ／ 第 4 段上（路線）✅ ／ 第 4 段中（站牌樣式）✅ ／ 第 4 段下（時間選單、景點池照片）✅ ／ 第 5 段上（通知、彩帶）✅ ／ 第 5 段下（動畫）✅ ／ 第 6 段（導覽）⏳
 > **日期**：2026-11-21 ～
 > **對照原專案**：`frontend/app/globals.css`、`frontend/app/layout.tsx`、`frontend/app/components/layout/`、`frontend/app/components/home/`、`frontend/app/components/ui/`
 
@@ -44,8 +44,8 @@
 | **1** | 站牌和路線色：字型、顏色、導覽列改成站牌、手機版選單、每一天的路線分頁 | Tailwind 的 `@theme`、`next/font` |
 | 2 | 首頁：會自己畫出來的路線圖（首頁大圖），熱門城市是線上的車站（熱門搜尋），搜尋結果卡片換新樣式 | SVG 動畫 |
 | 3 | 景點照片：後端去 Google 拿照片網址（Google 不准存，所以不快取），搜尋結果的卡片顯示照片和拍照的人 | Google 照片 API、`IntersectionObserver` |
-| 4 | 編輯頁變成路線圖：交通方式畫在線上、地圖圖釘換成路線色、自訂時間選單、景點池加照片 | — |
-| 5 | 回饋：通知、存檔彩帶（用路線色）、動畫 | `react-hot-toast`、`canvas-confetti`、`framer-motion` |
+| 4 | 編輯頁變成路線圖，拆成上中下：上＝每日行程變成路線（交通方式畫在線上、地圖用路線色、分享頁一起改）；中＝編輯頁其他部分、我的行程、登入頁換成站牌樣式；下＝自訂時間選單、景點池加照片 | — |
+| 5 | 回饋，拆成上下：上＝通知、存檔彩帶（用路線色）；下＝進場、離場動畫 | `react-hot-toast`、`canvas-confetti`、`motion` |
 | 6 | 導覽：第一次進編輯頁的「乘車指南」 | `driver.js` |
 | 7 | 探索：「公開到探索」的開關（預設不公開），首頁顯示「其他人的路線」 | — |
 
@@ -1878,3 +1878,2940 @@ uv run python -c "from core.database import SessionLocal; from services.ingest i
 - `find_existing` 直接問：`京都 26 京都府 26 東京 11`，三個都對。「京都府」是 26，表示 `geo_tags` 那兩行寫對了。
 - 小白板：舊的 37 筆已經擦掉，22:41 重新寫進去的 `search:京都` 是 26 筆，裡面沒有東京的景點。
 - 搜尋 API：京都 26（沒有淺草寺）、東京 11（淺草寺在這裡）、大阪 30，都是 `completed`，沒有派 worker。
+- 第 2 段、第 3 段、插曲的小測驗：你自己對過答案了（2026-11-23）。
+
+---
+
+## 第 4 段：編輯頁變成路線圖
+
+第 4 段的東西比原本估的多很多，拆成三小段。每一小段做完都看得到成果：
+
+| 小段 | 做什麼 |
+|---|---|
+| **上** | 每日行程變成路線：車站圓圈、兩站之間的線用樣子代表交通方式、地圖換成路線色；分享頁一起改 |
+| 中 | 編輯頁其他部分換成站牌樣式（標題、景點池、草稿提示、分享區、Google 搜尋框），加上「我的行程」頁和登入頁 |
+| 下 | 自己做的時間選單（取代瀏覽器內建的），景點池加照片 |
+
+---
+
+## 第 4 段上：每日行程變成路線
+
+### 開始前的測試結果（2026-11-23）
+
+這次要測拖拉、改交通方式，會寫入資料，所以：
+
+- 從你的資料庫另外複製了一份 `pretest14`，Redis 用 1 號。所有測試都寫在這一份，**你的資料一筆都沒動**。
+- 測試站開在 3100。你的瀏覽器 key 只允許 3000，所以 scratch 的地圖是「開發模式」：深色、上面寫 For development purposes only。你自己的 3000 會是正常的地圖。
+
+用「京都三日遊」測：
+
+- **第 1 天的 4 站**：
+  - 清水寺 → 伏見稻荷是大眾運輸：粗紅線。
+  - 伏見稻荷 → 花見小路還沒選：灰色虛線。
+  - 花見小路 → 銀閣寺是走路：紅色點點。
+- **第 2 站改成開車**：線變成細紅線，旁邊顯示「約 21 分 6.1 公里」，上面出現「有變更還沒儲存」。
+- **拖拉**：拖著的那一站有白底和陰影，浮在其他站上面；放開後順序改了，線跟著那一站一起走。
+- **換到第 2 天**：車站圓圈、地圖圖釘都變成藍色。
+- **分享頁**：用沒登入的視窗打開，路線跟編輯頁一樣，交通方式寫在線的旁邊。
+- 手機寬度都不會左右捲。型別檢查、lint 都通過。
+
+### 1. 學到的觀念
+
+#### 一天就是一條路線
+
+| 路線圖上的東西 | 代表什麼 |
+|---|---|
+| 圓圈 | 一站（一個景點），圈裡的數字是第幾站 |
+| 兩個圓圈中間的線 | 從這一站到下一站 |
+| 線的**顏色** | 哪一天：第 1 天紅、第 2 天藍……（第 1 段做的 `lineColor`） |
+| 線的**樣子** | 怎麼去：大眾運輸粗實線、開車細實線、走路點點、還沒選灰色虛線 |
+
+這就是第 9 課開頭說的「路線就是資料」：線不是裝飾，看一眼就知道這一段怎麼去。原專案是畫一樣的線，再在線上放 🚘👟🚌 的表情符號。
+
+#### 用框線畫一條直線
+
+CSS 沒有「畫線」的語法，但可以借用框線：一個寬度是 0 的東西，只留左邊的框線，看起來就是一條直線。
+
+```
+border-left: 6px solid #E5302F   → 6px 寬、實線、紅色
+border-left: 4px dotted #E5302F  → 4px 寬、點點、紅色
+```
+
+一站的版面長這樣：
+
+```
+<li>（左右排）
+├── RouteRail（左邊那一條）
+│     ┌───┐
+│     │ 1 │  ← 圓圈
+│     └───┘
+│       ┃    ← 線：flex-1 把剩下的高度佔滿
+│       ┃
+└── 內容（右邊）
+      音羽山清水寺          ⠿ ✕
+      11:00 – 12:00
+      [大眾運輸] 約 20 分 4.0 公里
+      （pb-8：下面留空間，線才有長度）
+```
+
+- `self-stretch`：讓左邊那一條跟右邊的內容一樣高。
+- `flex-1`：線把圓圈下面剩下的高度全部佔滿，一路畫到這一站的底部。
+- 下一站的圓圈緊接在下面，看起來就是一條連起來的線。所以 `<ol>` **不能有 `gap`**，有間距線就會斷掉。
+
+#### 顏色是算出來的，用 `style`
+
+第 1 段說過：Tailwind 只認得寫死的完整 class。路線色是 `lineColor(day)` 算出來的，所以要用 `style` 給：
+
+```tsx
+<span style={{ borderColor: color }} ... />            // 圓圈的顏色
+<span style={{ borderLeft: legLine(mode, color) }} ... /> // 線的粗細、樣子、顏色
+```
+
+#### `Record`：每一種交通方式都要有
+
+```ts
+const LEG_LINES: Record<TravelMode, string> = {
+  TRANSIT: "6px solid",
+  DRIVE: "2px solid",
+  WALK: "4px dotted",
+};
+```
+
+`Record<TravelMode, string>` 的意思是：`TravelMode` 的**每一種**（`WALK`、`DRIVE`、`TRANSIT`）都要對到一個字串。
+
+少寫一種，TypeScript 會馬上報錯。以後如果多了一種交通方式（例如腳踏車），忘了決定它的線長怎樣，存檔就會被提醒。
+
+#### 一樣的東西，放在一個地方
+
+本來 `LegInfo.tsx` 和分享頁各有一份 `MODE_LABELS`（走路、開車、大眾運輸），一模一樣。這次搬到 `lib/travelModes.ts`，兩邊都從這裡拿。
+
+線怎麼畫也一樣：做成 `RouteRail` 元件，編輯頁和分享頁都用它，兩邊的路線保證長得一樣。
+
+#### 地圖也用路線色
+
+`TripMap` 的圖釘和連線，本來寫死藍色，改成 `lineColor(day)`。
+
+`RouteLine` 的 `useEffect` 用到了 `color`，所以最後的陣列也要加上：`[map, path, color]`。規則是：**`useEffect` 裡用到的東西，都要寫進最後的陣列**，它才知道這些東西變了要重跑。
+
+少寫的話，lint 會提醒你：`React Hook useEffect has a missing dependency: 'color'`。
+
+### 2. 實作步驟
+
+這一段**只改前端**。
+
+#### 步驟 27：新增 `app/lib/travelModes.ts`
+
+```ts
+import type { TravelMode } from "@/app/lib/types";
+
+// 交通方式的中文名字：編輯頁的選單、分享頁都用這一份
+export const MODE_LABELS: Record<TravelMode, string> = {
+  WALK: "走路",
+  DRIVE: "開車",
+  TRANSIT: "大眾運輸",
+};
+
+// 兩站之間的線怎麼畫：粗細和樣式就代表交通方式
+// 大眾運輸是粗實線（像鐵路）、開車是細實線、走路是一點一點
+const LEG_LINES: Record<TravelMode, string> = {
+  TRANSIT: "6px solid",
+  DRIVE: "2px solid",
+  WALK: "4px dotted",
+};
+
+// 給 CSS 的 border-left 用，例如 "6px solid #E5302F"
+// 還沒選交通方式：灰色虛線，表示「這一段還沒決定怎麼去」
+export function legLine(mode: TravelMode | null, color: string) {
+  return mode ? `${LEG_LINES[mode]} ${color}` : "2px dashed var(--color-ink-2)";
+}
+```
+
+`var(--color-ink-2)`：第 1 段在 `@theme` 定義的「次要字」顏色。Tailwind 會把它變成一個 CSS 變數，這裡直接拿來用。
+
+#### 步驟 28：新增 `app/components/RouteRail.tsx`
+
+```tsx
+import { legLine } from "@/app/lib/travelModes";
+import type { TravelMode } from "@/app/lib/types";
+
+type Props = {
+  number: number; // 第幾站
+  color: string; // 這一天的路線色
+  mode: TravelMode | null; // 到下一站的交通方式
+  hasNext: boolean; // 後面還有沒有站：最後一站不用畫往下的線
+};
+
+// 路線圖左邊那一條：車站的圓圈，加上往下一站的線
+export default function RouteRail({ number, color, mode, hasNext }: Props) {
+  return (
+    // self-stretch：跟右邊的內容一樣高，線才能一路畫到下一站
+    <div className="flex w-9 shrink-0 flex-col items-center self-stretch">
+      <span
+        style={{ borderColor: color }}
+        className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full border-[5px] bg-board font-num text-base font-bold"
+      >
+        {number}
+      </span>
+      {hasNext && (
+        // 寬度 0，只靠左邊框畫出一條直線；flex-1 把剩下的高度都佔滿
+        <span style={{ borderLeft: legLine(mode, color) }} className="w-0 flex-1" />
+      )}
+    </div>
+  );
+}
+```
+
+- 這個元件沒有 `"use client"`：它不用 `useState`、不處理點擊，只負責畫出來。編輯頁、分享頁本身已經是 client 元件，放在裡面一樣能用。
+- `border-[5px] bg-board`：白色的圓、粗的彩色外框，像捷運路線圖上的車站。
+
+#### 步驟 29：`app/components/SortableStop.tsx` 整個換掉
+
+```tsx
+"use client";
+
+import { useSortable } from "@dnd-kit/sortable";
+import { CSS } from "@dnd-kit/utilities";
+
+import LegInfo from "@/app/components/LegInfo";
+import RouteRail from "@/app/components/RouteRail";
+import type { ItineraryItem, TimeField, TravelMode } from "@/app/lib/types";
+
+type Props = {
+  item: ItineraryItem;
+  index: number; // 在畫面上排第幾個（從 0 開始）。編號用它，不用 position（可能跳號）
+  next: ItineraryItem | undefined; // 下一站；最後一站沒有
+  color: string; // 這一天的路線色
+  onTimeChange: (field: TimeField, value: string | null) => void;
+  onModeChange: (mode: TravelMode | null) => void;
+  onRemove: () => void;
+  removeDisabled: boolean;
+};
+
+// 後端回 "09:00:00"，時間輸入框要的是 "09:00"
+function toInputValue(time: string | null) {
+  return time?.slice(0, 5) ?? "";
+}
+
+// 每日行程裡的一站：左邊是路線（車站＋往下一站的線），右邊是站名、時間、交通方式
+export default function SortableStop({
+  item,
+  index,
+  next,
+  color,
+  onTimeChange,
+  onModeChange,
+  onRemove,
+  removeDisabled,
+}: Props) {
+  // 跟 dnd-kit 說「這一列可以拖」，名字用這一站的 id
+  const {
+    attributes,
+    listeners,
+    setNodeRef,
+    transform,
+    transition,
+    isDragging,
+  } = useSortable({ id: item.id });
+
+  return (
+    <li
+      ref={setNodeRef} // 被拖著走的是這個 <li>
+      style={{ transform: CSS.Translate.toString(transform), transition }}
+      className={`flex gap-3 ${
+        isDragging ? "relative z-10 rounded-md bg-board shadow-lg" : ""
+      }`}
+    >
+      <RouteRail
+        number={index + 1}
+        color={color}
+        mode={item.travel_mode}
+        hasNext={next !== undefined}
+      />
+
+      {/* pb-8：留空間給往下一站的線，交通方式就放在這段線的旁邊 */}
+      <div className={`min-w-0 flex-1 ${next ? "pb-8" : ""}`}>
+        <div className="flex items-start gap-1">
+          <p className="min-w-0 flex-1 pt-1 text-lg leading-snug font-black">
+            {item.destination.place_name}
+          </p>
+          {/* 把手：只有按住這裡才能拖，時間框和 ✕ 才點得到 */}
+          <button
+            type="button"
+            {...attributes}
+            {...listeners}
+            title="按住拖拉排序"
+            className="cursor-grab touch-none px-1 text-xl text-ink-2 active:cursor-grabbing"
+          >
+            ⠿
+          </button>
+          <button
+            type="button"
+            onClick={onRemove}
+            disabled={removeDisabled}
+            title="刪掉這一站"
+            className="px-1 text-ink-2 hover:text-[#E5302F] disabled:opacity-30 disabled:hover:text-ink-2"
+          >
+            ✕
+          </button>
+        </div>
+
+        <div className="mt-1 flex flex-wrap items-center gap-1 font-num">
+          <input
+            type="time"
+            value={toInputValue(item.arrival_time)}
+            onChange={(e) => onTimeChange("arrival_time", e.target.value || null)}
+            aria-label="抵達時間"
+            className="rounded border border-rule bg-board px-1"
+          />
+          –
+          <input
+            type="time"
+            value={toInputValue(item.departure_time)}
+            onChange={(e) =>
+              onTimeChange("departure_time", e.target.value || null)
+            }
+            aria-label="離開時間"
+            className="rounded border border-rule bg-board px-1"
+          />
+        </div>
+
+        {next && <LegInfo from={item} to={next} onModeChange={onModeChange} />}
+      </div>
+    </li>
+  );
+}
+```
+
+跟原本比，邏輯完全沒變（拖拉、改時間、刪除都一樣），只換了樣子：
+
+- Props 多了 `color`：這一天的路線色，從編輯頁傳進來。
+- 左邊的藍色數字圓圈，換成 `<RouteRail />`。
+- 把手 `⠿` 從最左邊搬到右上角，跟 ✕ 放在一起。
+- 拖著走的時候才加白底和陰影（`isDragging`）。平常沒有底色，路線才看得清楚。
+- 時間框暫時還是瀏覽器內建的，第 4 段下會換成自己做的。
+
+#### 步驟 30：`app/components/LegInfo.tsx` 改兩個地方
+
+**① 最上面**：刪掉 `const MODE_LABELS` 那一整段（從 `const MODE_LABELS` 到 `};`，共 5 行，連同下面的空行），再在 `import { estimateLeg } ...` 下面多一行：
+
+```tsx
+import { MODE_LABELS } from "@/app/lib/travelModes";
+```
+
+**② 最後的 `return (...)`** 整段換掉（從 `return (` 到函式最後的 `);`）：
+
+```tsx
+  return (
+    <div className="mt-3 flex flex-wrap items-center gap-x-3 gap-y-1 text-sm text-ink-2">
+      <select
+        value={mode ?? ""}
+        onChange={(e) =>
+          onModeChange((e.target.value || null) as TravelMode | null)
+        }
+        aria-label="到下一站的交通方式"
+        className="rounded-full border border-rule bg-board px-2 py-0.5 font-bold text-ink"
+      >
+        <option value="">怎麼去下一站？</option>
+        <option value="WALK">{MODE_LABELS.WALK}</option>
+        <option value="DRIVE">{MODE_LABELS.DRIVE}</option>
+        <option value="TRANSIT">{MODE_LABELS.TRANSIT}</option>
+      </select>
+      {ready && legQuery.isPending && <span>計算中…</span>}
+      {legQuery.isError && (
+        <span className="text-[#E5302F]">{legQuery.error.message}</span>
+      )}
+      {ready && legQuery.data && (
+        <span className="font-num">
+          約 {formatMinutes(legQuery.data.duration_minutes)}
+          <span className="ml-2">
+            {formatDistance(legQuery.data.distance_meters)}
+          </span>
+          {legQuery.data.estimated && "（直線估算）"}
+        </span>
+      )}
+    </div>
+  );
+```
+
+- 拿掉「↓ 到下一站」：線本身已經往下指了，選單的第一個選項也改成「怎麼去下一站？」。
+- 「約 20 分・4.0 公里」的 `・` 拿掉，改成兩塊中間留一點空（`ml-2`）。這是第 9 課開頭說的「不用 `・` 串起來」。
+
+#### 步驟 31：`app/components/TripMap.tsx` 改五個地方
+
+**① import** 多一行（`import type { ItineraryItem } ...` 的上面）：
+
+```tsx
+import { lineColor } from "@/app/lib/lineColors";
+```
+
+**② `const path = ...` 那一行的下面**多一行：
+
+```tsx
+  const color = lineColor(day); // 圖釘和線都用這一天的路線色
+```
+
+**③ `<Pin ... />` 的兩個顏色**改成：
+
+```tsx
+            <Pin
+              background={color}
+              borderColor="#13294B"
+              glyphColor="#ffffff"
+              glyph={String(stop.number)}
+            />
+```
+
+**④ `<RouteLine path={path} />`** 改成：
+
+```tsx
+        <RouteLine path={path} color={color} />
+```
+
+**⑤ `function RouteLine`** 那個函式，改三處（第一行、線的顏色、最後的陣列）：
+
+```tsx
+function RouteLine({ path, color }: { path: LatLng[]; color: string }) {
+  const map = useMap(); // 外面那張地圖；還沒載入好的時候是 null
+
+  useEffect(() => {
+    if (!map || path.length < 2) return;
+    const line = new google.maps.Polyline({
+      map,
+      path,
+      strokeColor: color,
+      strokeOpacity: 0.9,
+      strokeWeight: 5,
+    });
+    return () => line.setMap(null); // 下次重畫之前、或離開頁面時，先把舊的線擦掉
+  }, [map, path, color]);
+
+  return null; // 線畫在地圖上，這個元件本身不用畫任何 HTML
+}
+```
+
+#### 步驟 32：編輯頁 `app/trips/[tripId]/page.tsx` 改三個地方
+
+**① import** 多一行（`} from "@/app/lib/api";` 的下面）：
+
+```tsx
+import { lineColor } from "@/app/lib/lineColors";
+```
+
+**② `<ol className="flex flex-col gap-2">`** 改成（拿掉 `gap`，線才不會斷）：
+
+```tsx
+              <ol>
+```
+
+**③ `<SortableStop ...>`** 在 `next={dayItems[index + 1]}` 下面多一行：
+
+```tsx
+                    color={lineColor(activeDay)}
+```
+
+#### 步驟 33：分享頁 `app/share/[token]/page.tsx` 整個換掉
+
+```tsx
+"use client";
+
+import { useQuery } from "@tanstack/react-query";
+import { useParams } from "next/navigation";
+import { useState } from "react";
+
+import DayTabs from "@/app/components/DayTabs";
+import RouteRail from "@/app/components/RouteRail";
+import TripMap from "@/app/components/TripMap";
+import { getSharedTrip } from "@/app/lib/api";
+import { lineColor } from "@/app/lib/lineColors";
+import { MODE_LABELS } from "@/app/lib/travelModes";
+
+// "09:00:00" → "09:00"
+function hhmm(time: string | null) {
+  return time?.slice(0, 5) ?? "";
+}
+
+// 分享頁：拿到連結的人都能看，但只能看，不能改
+export default function SharePage() {
+  // 網址 /share/xxxx 裡的「xxxx」。資料夾叫 [token]，所以這裡就叫 token
+  const { token } = useParams<{ token: string }>();
+  const [activeDay, setActiveDay] = useState(1);
+
+  const shareQuery = useQuery({
+    queryKey: ["share", token],
+    queryFn: () => getSharedTrip(token),
+    retry: false, // 連結錯了、或已經停止分享（404），就直接顯示
+  });
+
+  if (shareQuery.isError) {
+    return (
+      <main className="mx-auto max-w-5xl px-4 py-8 sm:px-6">
+        <p className="rounded-md border-l-4 border-[#E5302F] bg-board p-3">
+          {shareQuery.error.message}
+        </p>
+      </main>
+    );
+  }
+
+  const trip = shareQuery.data;
+  if (!trip) {
+    return (
+      <main className="mx-auto max-w-5xl px-4 py-8 text-ink-2 sm:px-6">
+        載入中…
+      </main>
+    );
+  }
+
+  const dayItems = trip.items.filter((item) => item.day_index === activeDay);
+  const color = lineColor(activeDay); // 這一天的路線色
+
+  return (
+    <main className="mx-auto max-w-5xl px-4 py-8 sm:px-6">
+      {/* 像車站的電子看板：深藍底白字 */}
+      <p className="mb-4 rounded-md bg-ink px-4 py-2 text-sm text-white">
+        別人分享給你的行程：只能看，不能改
+      </p>
+      <h1 className="text-3xl font-black sm:text-4xl">{trip.title}</h1>
+      {/* 天數、出發日分成兩塊，用間距隔開，不用「・」串在一起 */}
+      <p className="mt-2 flex flex-wrap gap-x-4 text-ink-2">
+        <span>
+          <span className="mr-1 font-num font-bold text-ink">{trip.days}</span>
+          天
+        </span>
+        {trip.start_date && (
+          <span>
+            <span className="mr-1 font-num font-bold text-ink">
+              {trip.start_date}
+            </span>
+            出發
+          </span>
+        )}
+      </p>
+
+      <div className="mt-6 mb-4">
+        <DayTabs
+          days={trip.days}
+          startDate={trip.start_date}
+          activeDay={activeDay}
+          onChange={setActiveDay}
+        />
+      </div>
+
+      <div className="grid gap-6 md:grid-cols-2">
+        <section className="rounded-md border border-rule bg-board p-5">
+          {dayItems.length === 0 && (
+            <p className="text-ink-2">這一天還沒有排景點</p>
+          )}
+          <ol>
+            {dayItems.map((item, index) => {
+              const hasNext = index < dayItems.length - 1; // 後面還有站嗎
+              return (
+                <li key={item.id} className="flex gap-3">
+                  <RouteRail
+                    number={index + 1}
+                    color={color}
+                    mode={item.travel_mode}
+                    hasNext={hasNext}
+                  />
+                  <div className={`min-w-0 flex-1 ${hasNext ? "pb-8" : ""}`}>
+                    <p className="pt-1 text-lg leading-snug font-black">
+                      {item.destination.place_name}
+                    </p>
+                    {(item.arrival_time || item.departure_time) && (
+                      <p className="mt-1 font-num text-ink-2">
+                        {hhmm(item.arrival_time)} – {hhmm(item.departure_time)}
+                      </p>
+                    )}
+                    {/* 有選交通方式、而且不是最後一站，才寫出來 */}
+                    {item.travel_mode && hasNext && (
+                      <p className="mt-3 text-sm font-bold text-ink-2">
+                        {MODE_LABELS[item.travel_mode]}
+                      </p>
+                    )}
+                  </div>
+                </li>
+              );
+            })}
+          </ol>
+        </section>
+        <TripMap day={activeDay} items={dayItems} />
+      </div>
+    </main>
+  );
+}
+```
+
+- 跟編輯頁用同一個 `RouteRail`，路線長得一模一樣；只是沒有拖拉、沒有選單。
+- `MODE_LABELS` 改成從 `lib/travelModes.ts` 拿，原本檔案裡自己那一份刪掉了。
+- 「別人分享給你的行程」改成最上面一條深藍色的看板，跟首頁「AI 正在找」的提示一樣。
+- `{dayItems.map((item, index) => { ... return (...); })}`：這次 `map` 裡面用大括號，因為要先算出 `hasNext`，再 `return` 畫面。之前都是直接 `=> (...)`，不用先算東西。
+
+#### 步驟 34：測試
+
+確認前後端都在跑，打開 http://localhost:3000/trips ，點進一個有排景點的行程（例如京都三日遊）。
+
+**① 路線**
+
+1. 每一站左邊是彩色外框的圓圈，裡面是第幾站。
+2. 兩站之間有線。照你選的交通方式：大眾運輸粗線、開車細線、走路點點、還沒選灰色虛線。
+3. 把某一段改成別的交通方式 → 線馬上變樣子，上面出現「有變更還沒儲存」。按「取消」就變回來。
+
+**② 拖拉**
+
+1. 按住右上角的 `⠿` 往下拖 → 那一站有白底和陰影，浮在其他站上面。
+2. 放開 → 順序改了，編號重新排。按「取消」變回原本的順序。
+
+**③ 換天**
+
+1. 點「第 2 天」→ 圓圈和線變成藍色，地圖的圖釘和連線也變藍。
+2. 點回「第 1 天」→ 變回紅色。（有草稿的話會先問你要不要放棄。）
+
+**④ 分享頁**
+
+1. 如果還沒分享：在編輯頁按「產生分享連結」。
+2. 按「打開看看」→ 分享頁也是一樣的路線，交通方式寫在線的旁邊。
+
+**⑤ 手機寬度**
+
+`Cmd + Option + I` → `Cmd + Shift + M` 選一支手機 → 編輯頁和分享頁都不能左右捲。
+
+### 3. 這一段結束後的資料夾
+
+```
+frontend/app/
+├── components/
+│   ├── LegInfo.tsx        ← 改：MODE_LABELS 改從 travelModes 拿、新樣式
+│   ├── RouteRail.tsx      ← 新增：車站圓圈 ＋ 往下一站的線
+│   ├── SortableStop.tsx   ← 改：用 RouteRail、把手搬到右上角
+│   └── TripMap.tsx        ← 改：圖釘和線用這一天的路線色
+├── lib/
+│   └── travelModes.ts     ← 新增：交通方式的名字、線怎麼畫
+├── share/[token]/page.tsx ← 改：用 RouteRail、新樣式
+└── trips/[tripId]/page.tsx ← 改：<ol> 拿掉 gap、傳 color 給每一站
+```
+
+### 4. 跟原專案對照
+
+| 項目 | 原專案 | 我們 |
+|---|---|---|
+| 兩站之間 | 一條一樣的線，線上放 🚘👟🚌 表情符號 | 線本身的粗細和樣子就是交通方式 |
+| 每一站 | 左邊一張照片縮圖 | 彩色外框的圓圈，裡面是第幾站（照片第 4 段下放在景點池） |
+| 地圖的圖釘 | 每一天一個顏色 | 一樣，用 `lineColor` 的路線色；連線也換成同一個顏色 |
+| 分享頁的行程 | — | 跟編輯頁用同一個 `RouteRail` |
+
+### 5. 常見踩雷
+
+| 症狀 | 原因 | 解法 |
+|---|---|---|
+| 線一段一段斷開，圓圈之間有空白 | `<ol>` 還留著 `gap-2` | 步驟 32 ②：改成 `<ol>` |
+| 圓圈下面完全沒有線 | `RouteRail` 外層少了 `self-stretch`，或線的 `<span>` 少了 `flex-1`，高度是 0 | 對照步驟 28 |
+| 最後一站下面多一截線 | `hasNext` 傳錯，例如寫成 `next === undefined` | 是 `next !== undefined` |
+| 型別錯誤 `Property 'color' is missing` | `SortableStop` 多了 `color`，編輯頁沒傳 | 步驟 32 ③ |
+| `Cannot find name 'MODE_LABELS'` | `LegInfo.tsx` 刪了舊的那段，但沒加 import | 步驟 30 ① |
+| `Import declaration conflicts with local declaration of 'MODE_LABELS'` | 加了 import，但舊的 `const MODE_LABELS` 沒刪 | 步驟 30 ①：刪掉舊的那段 |
+| 地圖的圖釘還是藍色 | `<Pin>` 的 `background` 沒改成 `{color}` | 步驟 31 ③ |
+
+### 📌 這一段的 3 個重點
+
+1. **路線就是資料**：圓圈是一站、線的顏色是哪一天、線的樣子是怎麼去。
+2. **用框線畫線**：寬度 0 的東西只留左框線，`flex-1` 佔滿高度；`<ol>` 不能有 `gap`，線才連得起來。
+3. **一樣的東西放一個地方**：`MODE_LABELS`、線怎麼畫放在 `travelModes.ts`，路線做成 `RouteRail`，編輯頁和分享頁共用。
+
+### 6. 小測驗
+
+（提示：每題都可以用「如果不這樣做，會發生什麼壞事？」來想。）
+
+1. 為什麼 `<ol>` 要拿掉 `gap-2`？
+2. 線的顏色為什麼用 `style={{ borderLeft: ... }}`，不寫成 `className={`border-[${color}]`}`？
+3. `LEG_LINES` 宣告成 `Record<TravelMode, string>`。如果少寫了 `WALK` 那一行，會發生什麼事？
+4. `RouteLine` 的 `useEffect` 最後的陣列，為什麼要多加 `color`？
+
+<details>
+<summary>點開看解答</summary>
+
+1. 每一站的線只畫到那一站自己的底部，下一站的圓圈接著畫。`<ol>` 有 `gap` 的話，兩站之間多了 8px 的空白，線在那裡就斷了，看起來是一截一截的。
+2. Tailwind 是在建置的時候掃程式碼，看到完整的 class 名字才產生樣式。`border-[${color}]` 是執行時才拼出來的，Tailwind 掃不到，就不會產生，線沒有顏色。`style` 是直接交給瀏覽器，算出來的值也可以用。
+3. TypeScript 會報錯，說少了 `WALK`。`Record<TravelMode, string>` 規定每一種交通方式都要有。如果沒有這個規定，選了「走路」時 `LEG_LINES["WALK"]` 會是 `undefined`，線就變成 `undefined #E5302F`，瀏覽器看不懂，那一段線就不見了。
+4. `useEffect` 只在陣列裡的東西變了才重跑。沒加 `color` 的話，如果只有顏色變、其他都沒變，地圖上的線就不會重畫，還是舊的顏色。
+
+   我們現在剛好看不出差別：`path` 每次畫面更新都是新算出來的陣列，`useEffect` 每次都會重跑。但這是碰巧，不能靠它。lint 也會提醒：`React Hook useEffect has a missing dependency: 'color'`。
+
+   規則是：`useEffect` 裡面用到的東西，都要寫進陣列。
+
+</details>
+
+#### 你的實作紀錄（2026-11-24）
+
+- 7 個檔都正確：`travelModes.ts`、`LegInfo.tsx`、分享頁跟教材一模一樣；`RouteRail.tsx`、`SortableStop.tsx` 只差編輯器自動換行；編輯頁多一個空行。型別檢查、lint 都通過。
+- 你的資料庫裡沒有分享中的行程，沒辦法不登入就看你的 3000，所以把你的 7 個檔複製到 scratch，接上測試用的 `pretest14` 開起來看：
+  - 第 1 天：大眾運輸粗紅線、還沒選灰色虛線、走路紅點點；第 2 站改成開車 → 細紅線，「有變更還沒儲存」出現。
+  - 拖拉：把清水寺拖到最後，順序改成伏見稻荷、花見小路、銀閣寺、清水寺。
+  - 第 2 天：車站圓圈是藍色。
+  - 分享頁（沒登入的視窗）：深藍看板、路線、交通方式都正確。
+  - 手機寬度不會左右捲，沒有錯誤。
+
+---
+
+## 第 4 段中：其他地方換成站牌樣式
+
+4 上把每日行程變成了路線。這一段把剩下還是藍色按鈕、灰色陰影卡片的地方都換掉：
+
+- 編輯頁：標題、分享區、景點池、草稿提示。
+- 「我的行程」頁。
+- 登入頁。
+
+做完以後，整個網站就只剩時間選單和景點池照片還沒做（第 4 段下）。
+
+### 開始前的測試結果（2026-11-24）
+
+一樣在 scratch 用 `pretest14` 測，不會動到你的資料：
+
+- **編輯頁**：
+  - 景點池一列一個景點，中間用細線隔開。已經排的景點右邊是那一天的路線標誌，例如紅色的 1、藍色的 2。
+  - 改了交通方式之後，深藍色的草稿看板出現。這時「排到第 1 天」按鈕會變淡、按不下去。
+  - 在 Google 搜尋框打「金閣」，出現 5 個建議。
+- **「我的行程」**：
+  - 沒登入：上方有一個深藍左框的提醒。
+  - 有登入：行程卡片寫著「3 天　2026-12-20 出發」。
+- **登入頁**：白色站牌上放表單，按鈕是深藍色。
+- **手機寬度**：三頁都不會左右捲，主控台沒有錯誤。
+- **測試時抓到的問題**：手機上分享區的網址框被擠到只剩「http://loca」。
+  - 改法：網址框加一個最小寬度 `min-w-48`，空間不夠時，後面的按鈕會自己換到下一行。
+
+### 1. 學到的觀念
+
+#### 用到第三次，就抽出來
+
+這一段做了兩個很小的元件：
+
+| 元件 | 長什麼樣子 | 用在哪 |
+|---|---|---|
+| `DayBadge` | 彩色圓圈裡寫第幾天（路線標誌） | 每一天的分頁、景點池「排在第幾天」 |
+| `TripMeta` | 「3 天　2026-12-20 出發」 | 編輯頁、分享頁、「我的行程」 |
+
+`TripMeta` 那一段，4 上已經在分享頁寫過一次。這次編輯頁和「我的行程」也要用，一共三個地方。三個地方各寫一份的話，之後想改樣子要改三次，漏一個就長得不一樣。
+
+一個常用的判斷方法：**同樣的東西寫到第三次，就抽成一個元件**。只用一次的不用急著抽，抽太早反而要跳來跳去看程式。
+
+#### Tailwind 的 `@utility`：一串 class 取一個名字
+
+表單的輸入框，在「我的行程」、登入頁、景點池搜尋框一共有 7 個，每個都要寫：
+
+```
+rounded-md border-2 border-rule bg-board px-3 py-2
+```
+
+在 `globals.css` 用 `@utility` 幫這一串取一個名字：
+
+```css
+@utility field {
+  @apply rounded-md border-2 border-rule bg-board px-3 py-2;
+}
+```
+
+之後寫 `className="field"` 就有這一整串的效果，還可以再加別的 class，例如 `className="field w-full text-sm"`。
+
+- `@utility 名字 { ... }`：做一個自己的 class。
+- `@apply ...`：裡面直接寫平常用的 Tailwind class。
+
+**什麼時候用 `@utility`，什麼時候做元件？** 只是一串樣式（輸入框長什麼樣子）用 `@utility`；有內容、有邏輯（例如 `TripMeta` 要判斷有沒有出發日）就做元件。
+
+#### 同一種意思，用同一種樣子
+
+到這一段，整個網站的樣子已經有固定的規則：
+
+| 意思 | 樣子 | 例子 |
+|---|---|---|
+| 網站在跟你說事情（處理中、有東西還沒存） | 深藍底白字的「電子看板」 | 首頁「AI 正在找」、編輯頁「有變更還沒儲存」、分享頁「只能看」 |
+| 出錯了 | 白底、左邊紅色粗線 | 搜尋失敗、找不到行程 |
+| 提醒 | 白底、左邊深藍粗線 | 「我的行程」的「你還沒登入」 |
+| 主要的按鈕 | 深藍底白字 | 搜尋、建立行程、登入 |
+| 次要的按鈕 | 深藍外框的膠囊 | 加入＋、排到第 1 天、產生分享連結 |
+| 哪一天 | 路線色 | 分頁、路線、景點池的路線標誌、地圖 |
+
+「你還沒登入」的提醒，原本是橘色底。但橘色是第 4 天的路線色，第 9 課開頭說過**路線色只用在「哪一天」**，所以改成深藍左框。
+
+#### 景點池像站名表
+
+景點池原本是一張張有框的小卡片，現在改成一列一個，中間用細線隔開，像車站裡的站名表：
+
+```tsx
+<li className="... border-b border-rule py-3 last:border-b-0">
+```
+
+`last:border-b-0`：`last:` 是「最後一個」的意思，最後一列就不畫底線，跟 `hover:`、`sm:` 一樣是 Tailwind 的條件。
+
+#### 空間不夠就換行，不一定要寫 `sm:`
+
+分享區的網址框：
+
+```tsx
+className="min-w-48 flex-1 ..."
+```
+
+- `flex-1`：空間夠的時候，把剩下的寬度都佔滿。
+- `min-w-48`：最少也要 12rem（192px）寬。
+- 外層有 `flex-wrap`，所以一行放不下的時候，後面的按鈕會換到下一行，網址框不會被擠扁。
+
+不用寫「手機的時候怎樣、電腦的時候怎樣」，排版會自己決定。
+
+### 2. 實作步驟
+
+這一段**只改前端**，共 10 個檔：2 個新檔、8 個修改。大部分只是換 `className`，程式的邏輯都沒變。
+
+#### 步驟 35：`app/globals.css` 最下面加上
+
+```css
+/* 表單的輸入框：「我的行程」、登入頁、景點池的搜尋框都長這樣。
+   取一個名字，寫 className="field" 就好，不用每次都抄一長串 */
+@utility field {
+  @apply rounded-md border-2 border-rule bg-board px-3 py-2;
+}
+```
+
+#### 步驟 36：新增 `app/components/DayBadge.tsx`
+
+```tsx
+import { lineColor } from "@/app/lib/lineColors";
+
+// 路線標誌：第幾天就是第幾號線，圓圈填這一天的路線色
+// 每一天的分頁、景點池「排在第幾天」都用這個
+export default function DayBadge({ day }: { day: number }) {
+  return (
+    <span
+      // 顏色是算出來的，Tailwind 的 class 要寫死的字串才有用，所以用 style
+      style={{ backgroundColor: lineColor(day) }}
+      className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full font-num text-base font-bold text-white"
+    >
+      {day}
+    </span>
+  );
+}
+```
+
+`{ day }: { day: number }`：只有一個 prop，型別直接寫在參數後面，不另外寫 `type Props`。
+
+#### 步驟 37：`app/components/DayTabs.tsx` 改兩個地方
+
+**① import** 多一行（`import { dayDate } ...` 的上面）：
+
+```tsx
+import DayBadge from "@/app/components/DayBadge";
+```
+
+**② 按鈕裡面的圓圈**：把這一段
+
+```tsx
+            <span
+              style={{ backgroundColor: lineColor(day) }}
+              className="flex h-7 w-7 items-center justify-center rounded-full font-num text-base font-bold text-white"
+            >
+              {day}
+            </span>
+```
+
+換成一行：
+
+```tsx
+            <DayBadge day={day} />
+```
+
+`import { lineColor } ...` **不要刪**：按鈕的外框（`borderColor`）還在用。
+
+#### 步驟 38：新增 `app/components/TripMeta.tsx`
+
+```tsx
+type Props = {
+  days: number;
+  startDate: string | null;
+};
+
+// 行程的天數和出發日，例如「3 天　2026-12-20 出發」
+// 分成兩塊、用間距隔開，不用「・」串在一起。編輯頁、分享頁、我的行程都用這個
+export default function TripMeta({ days, startDate }: Props) {
+  return (
+    <p className="flex flex-wrap gap-x-4 text-ink-2">
+      <span>
+        <span className="mr-1 font-num font-bold text-ink">{days}</span>天
+      </span>
+      {startDate && (
+        <span>
+          <span className="mr-1 font-num font-bold text-ink">{startDate}</span>
+          出發
+        </span>
+      )}
+    </p>
+  );
+}
+```
+
+這個元件外面沒有留空白（沒有 `mt-2`）。要離上面多遠，由用它的地方決定，所以三個地方都是包一層 `<div className="mt-...">`。
+
+#### 步驟 39：分享頁 `app/share/[token]/page.tsx` 改兩個地方
+
+**① import** 多一行（`import TripMap ...` 的下面）：
+
+```tsx
+import TripMeta from "@/app/components/TripMeta";
+```
+
+**② 標題下面**，從 `{/* 天數、出發日分成兩塊……*/}` 這行註解，到下面的 `</p>` 為止，換成：
+
+```tsx
+      <div className="mt-2">
+        <TripMeta days={trip.days} startDate={trip.start_date} />
+      </div>
+```
+
+#### 步驟 40：`app/components/ShareBox.tsx` 整個換掉
+
+```tsx
+"use client";
+
+import { useMutation, useQueryClient } from "@tanstack/react-query";
+import { useState } from "react";
+
+import { shareTrip, stopSharing } from "@/app/lib/api";
+import type { Trip } from "@/app/lib/types";
+
+// 編輯頁上面的分享區：產生連結、複製、停止分享
+export default function ShareBox({ trip }: { trip: Trip }) {
+  const queryClient = useQueryClient();
+  const [copied, setCopied] = useState(false);
+
+  // 分享的狀態改了：讓這個行程作廢重抓，trip.share_token 才會是新的
+  function refresh() {
+    queryClient.invalidateQueries({ queryKey: ["trip", trip.id] });
+  }
+  const share = useMutation({
+    mutationFn: () => shareTrip(trip.id),
+    onSuccess: refresh,
+  });
+  const stop = useMutation({
+    mutationFn: () => stopSharing(trip.id),
+    onSuccess: refresh,
+  });
+
+  if (!trip.share_token) {
+    return (
+      <div className="flex flex-wrap items-center gap-3 text-sm">
+        <button
+          type="button"
+          onClick={() => share.mutate()}
+          disabled={share.isPending}
+          className="rounded-full border-2 border-ink px-4 py-1 font-bold hover:bg-ink hover:text-white disabled:opacity-50"
+        >
+          {share.isPending ? "產生中…" : "產生分享連結"}
+        </button>
+        {share.isError && (
+          <span className="text-[#E5302F]">{share.error.message}</span>
+        )}
+      </div>
+    );
+  }
+
+  // 行程資料是瀏覽器自己去拿的，這個元件只會在瀏覽器裡畫，所以可以用 window
+  const url = `${window.location.origin}/share/${trip.share_token}`;
+
+  async function copy() {
+    await navigator.clipboard.writeText(url);
+    setCopied(true);
+    setTimeout(() => setCopied(false), 2000); // 2 秒後變回「複製」
+  }
+
+  function handleStop() {
+    if (confirm("停止分享之後，傳出去的連結就打不開了。確定嗎？")) {
+      stop.mutate();
+    }
+  }
+
+  return (
+    <div className="flex flex-wrap items-center gap-2 rounded-md border border-rule bg-board p-3 text-sm">
+      <span className="font-bold">分享中</span>
+      <input
+        readOnly
+        value={url}
+        onFocus={(e) => e.target.select()}
+        aria-label="分享連結"
+        className="min-w-48 flex-1 rounded-md border border-rule bg-platform px-2 py-1 font-num text-ink-2"
+      />
+      <button
+        type="button"
+        onClick={copy}
+        className="rounded-full bg-ink px-3 py-1 font-bold text-white hover:bg-ink/85"
+      >
+        {copied ? "已複製 ✓" : "複製"}
+      </button>
+      <a
+        href={url}
+        target="_blank"
+        rel="noreferrer"
+        className="font-bold hover:underline"
+      >
+        打開看看
+      </a>
+      <button
+        type="button"
+        onClick={handleStop}
+        disabled={stop.isPending}
+        className="px-2 text-ink-2 hover:text-[#E5302F] disabled:opacity-50"
+      >
+        停止分享
+      </button>
+    </div>
+  );
+}
+```
+
+跟原本比，只有 `className` 換了（綠色 → 站牌樣式），「分享中：」的冒號拿掉。邏輯一行都沒動。這個檔案大部分都是 `className`，所以整個換掉比一處一處改不容易漏。
+
+#### 步驟 41：`app/components/GooglePlaceSearch.tsx` 的 `return (...)` 整段換掉
+
+從 `return (` 到函式最後的 `);`：
+
+```tsx
+  return (
+    <div className="mb-4">
+      <input
+        value={text}
+        onChange={(e) => setText(e.target.value)}
+        placeholder="用 Google 找景點，例如：金閣寺"
+        aria-label="用 Google 找景點"
+        className="field w-full text-sm"
+      />
+      {addPlace.isError && (
+        <p className="mt-1 text-sm text-[#E5302F]">{addPlace.error.message}</p>
+      )}
+      {suggestQuery.isError && (
+        <p className="mt-1 text-sm text-[#E5302F]">
+          {suggestQuery.error.message}
+        </p>
+      )}
+      {keyword.length >= 2 && (
+        <ul className="mt-2 flex flex-col rounded-md border border-rule p-1">
+          {suggestQuery.isPending && (
+            <li className="px-3 py-2 text-sm text-ink-2">搜尋中…</li>
+          )}
+          {suggestQuery.data?.length === 0 && (
+            <li className="px-3 py-2 text-sm text-ink-2">找不到符合的地點</li>
+          )}
+          {suggestQuery.data?.map((s) => (
+            <li key={s.google_place_id}>
+              <button
+                type="button"
+                onClick={() => addPlace.mutate(s.google_place_id)}
+                disabled={inPool.has(s.google_place_id) || addPlace.isPending}
+                className="w-full rounded-md px-3 py-2 text-left hover:bg-platform disabled:cursor-default disabled:hover:bg-transparent"
+              >
+                <span className="block text-sm font-bold">{s.name}</span>
+                <span className="block text-xs text-ink-2">
+                  {inPool.has(s.google_place_id) ? "✓ 已在景點池" : s.detail}
+                </span>
+              </button>
+            </li>
+          ))}
+        </ul>
+      )}
+    </div>
+  );
+```
+
+- 輸入框用 `field`（步驟 35），再加上 `w-full text-sm`。
+- 多了 `aria-label`：這個輸入框沒有 `<label>`，用螢幕閱讀器的人只聽得到「編輯文字」，不知道要打什麼。
+
+#### 步驟 42：編輯頁 `app/trips/[tripId]/page.tsx` 改四個地方
+
+**① import** 多兩行：
+
+`import DayTabs ...` 的上面：
+
+```tsx
+import DayBadge from "@/app/components/DayBadge";
+```
+
+`import TripMap ...` 的下面：
+
+```tsx
+import TripMeta from "@/app/components/TripMeta";
+```
+
+**② 找不到行程的畫面**：`if (tripQuery.isError) {` 裡面的 `return (...)` 換成：
+
+```tsx
+    return (
+      <main className="mx-auto max-w-5xl px-4 py-8 sm:px-6">
+        <p className="mb-4 rounded-md border-l-4 border-[#E5302F] bg-board p-3">
+          {tripQuery.error.message}
+        </p>
+        <Link href="/trips" className="font-bold hover:underline">
+          ← 回我的行程
+        </Link>
+      </main>
+    );
+```
+
+**③ 載入中的畫面**：`if (!trip) {` 裡面那一行 `return <main ...>載入中…</main>;` 換成：
+
+```tsx
+    return (
+      <main className="mx-auto max-w-5xl px-4 py-8 text-ink-2 sm:px-6">
+        載入中…
+      </main>
+    );
+```
+
+**④ 最後的 `return (...)`** 整段換掉（從 `return (` 到函式最後的 `);`）：
+
+```tsx
+  return (
+    <main className="mx-auto max-w-5xl px-4 py-8 sm:px-6">
+      <h1 className="text-3xl font-black sm:text-4xl">{trip.title}</h1>
+      <div className="mt-2">
+        <TripMeta days={trip.days} startDate={trip.start_date} />
+      </div>
+
+      <div className="mt-4 mb-6">
+        <ShareBox trip={trip} />
+      </div>
+
+      {error && (
+        <p className="mb-4 rounded-md border-l-4 border-[#E5302F] bg-board p-3">
+          {error.message}
+        </p>
+      )}
+
+      <div className="grid gap-6 md:grid-cols-[1fr_2fr]">
+        {/* 左邊：景點池 */}
+        <section className="rounded-md border border-rule bg-board p-5">
+          <h2 className="mb-3 text-xl font-black">景點池</h2>
+          <GooglePlaceSearch tripId={tripId} />
+          {placesQuery.isError && (
+            <p className="text-sm text-[#E5302F]">
+              {placesQuery.error.message}
+            </p>
+          )}
+          {placesQuery.data?.length === 0 && (
+            <p className="text-sm text-ink-2">
+              還沒有景點，到
+              <Link href="/" className="font-bold text-ink hover:underline">
+                搜尋頁
+              </Link>
+              加入吧
+            </p>
+          )}
+          {/* 一列一個景點，中間用細線隔開，像站名表 */}
+          <ul>
+            {placesQuery.data?.map((place) => {
+              const day = scheduledDay.get(place.id); // 排在第幾天；還沒排是 undefined
+              return (
+                <li
+                  key={place.id}
+                  className="flex items-center gap-2 border-b border-rule py-3 last:border-b-0"
+                >
+                  <div className="min-w-0 flex-1">
+                    <p className="leading-snug font-bold">{place.place_name}</p>
+                    <p className="text-xs text-ink-2">{place.city_name}</p>
+                  </div>
+                  {day ? (
+                    // 已經排了：顯示那一天的路線標誌
+                    <span title={`排在第 ${day} 天`}>
+                      <DayBadge day={day} />
+                    </span>
+                  ) : (
+                    <button
+                      type="button"
+                      onClick={() => addItem.mutate(place.id)}
+                      disabled={dirty || addItem.isPending}
+                      className="shrink-0 rounded-full border-2 border-ink px-3 py-0.5 text-xs font-bold hover:bg-ink hover:text-white disabled:opacity-30 disabled:hover:bg-transparent disabled:hover:text-ink"
+                    >
+                      排到第 {activeDay} 天
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    onClick={() => handleRemovePlace(place.id, place.place_name)}
+                    disabled={dirty}
+                    title="從景點池移除"
+                    className="px-1 text-ink-2 hover:text-[#E5302F] disabled:opacity-30 disabled:hover:text-ink-2"
+                  >
+                    ✕
+                  </button>
+                </li>
+              );
+            })}
+          </ul>
+        </section>
+
+        {/* 右邊：每日行程 */}
+        <section className="rounded-md border border-rule bg-board p-5">
+          <div className="mb-5">
+            <DayTabs
+              days={trip.days}
+              startDate={trip.start_date}
+              activeDay={activeDay}
+              onChange={changeDay}
+            />
+          </div>
+
+          {/* 有草稿才出現：像車站的電子看板，深藍底白字 */}
+          {dirty && (
+            <div className="mb-5 flex flex-wrap items-center gap-3 rounded-md bg-ink p-3 text-sm text-white">
+              <div className="flex-1">
+                <p className="font-bold">第 {activeDay} 天有變更還沒儲存</p>
+                <p className="text-xs text-white/70">
+                  儲存或取消之後，才能新增、刪除景點
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={discardDraft}
+                disabled={saveDay.isPending}
+                className="rounded-full border border-white/60 px-3 py-1 font-bold hover:bg-white hover:text-ink disabled:opacity-50"
+              >
+                取消
+              </button>
+              <button
+                type="button"
+                onClick={() => saveDay.mutate(dayItems)}
+                disabled={saveDay.isPending}
+                className="rounded-full bg-white px-4 py-1 font-bold text-ink hover:bg-white/85 disabled:opacity-50"
+              >
+                {saveDay.isPending ? "儲存中…" : "儲存"}
+              </button>
+            </div>
+          )}
+
+          {itineraryQuery.isPending && (
+            <p className="text-sm text-ink-2">載入中…</p>
+          )}
+          {itineraryQuery.isError && (
+            <p className="text-sm text-[#E5302F]">
+              {itineraryQuery.error.message}
+            </p>
+          )}
+          {itineraryQuery.isSuccess && dayItems.length === 0 && (
+            <p className="text-sm text-ink-2">
+              這一天還沒有排景點，從左邊的景點池排進來吧
+            </p>
+          )}
+          {/* DndContext：拖拉的範圍，放開時呼叫 handleDragEnd
+              SortableContext：這一串可以排序，順序就是 items 裡 id 的順序 */}
+          <DndContext
+            collisionDetection={closestCenter}
+            onDragEnd={handleDragEnd}
+          >
+            <SortableContext
+              items={dayItems.map((item) => item.id)}
+              strategy={verticalListSortingStrategy}
+            >
+              <ol>
+                {dayItems.map((item, index) => (
+                  <SortableStop
+                    key={item.id}
+                    item={item}
+                    index={index}
+                    next={dayItems[index + 1]}
+                    color={lineColor(activeDay)}
+                    onTimeChange={(field, value) =>
+                      changeTime(item.id, field, value)
+                    }
+                    onModeChange={(mode) => changeMode(item.id, mode)}
+                    onRemove={() => removeItem.mutate(item.id)}
+                    removeDisabled={dirty}
+                  />
+                ))}
+              </ol>
+            </SortableContext>
+          </DndContext>
+
+          {/* 地圖跟清單用同一份 dayItems：拖拉、換天，地圖都會跟著變 */}
+          <div className="mt-4">
+            <TripMap day={activeDay} items={dayItems} />
+          </div>
+        </section>
+      </div>
+    </main>
+  );
+```
+
+改了哪些：
+
+- 標題下面的「3 天・2026-12-20 出發」換成 `<TripMeta />`。
+- 兩個 `<section>` 從「白底、陰影、大圓角」換成站牌：白底、細框線。
+- 景點池：
+  - 一列一個，中間用細線隔開。
+  - 已經排的景點，原本是灰色的「第 1 天」小標籤，換成 `<DayBadge />` 路線標誌；滑鼠移上去會出現「排在第 1 天」（`title`）。
+  - `scheduledDay.get(place.id)` 先存成 `day`，所以 `map` 裡面改用大括號，跟 4 上分享頁的寫法一樣。
+- 草稿提示從黃色換成深藍色的電子看板。
+- 下面的 `<DndContext>` 到地圖都沒有變，只是一起貼上比較不會漏。
+
+#### 步驟 43：「我的行程」`app/trips/page.tsx` 改兩個地方
+
+**① import** 多一行（`import { addAnonTrip, ...` 的上面）：
+
+```tsx
+import TripMeta from "@/app/components/TripMeta";
+```
+
+**② 最後的 `return (...)`** 整段換掉：
+
+```tsx
+  return (
+    <main className="mx-auto max-w-5xl px-4 py-8 sm:px-6">
+      <h1 className="text-3xl font-black sm:text-4xl">我的行程</h1>
+
+      {/* me === null：確定沒登入（還在問的時候是 undefined，不顯示） */}
+      {me === null && (
+        <p className="mt-4 rounded-md border-l-4 border-ink bg-board p-3 text-sm">
+          你還沒
+          <Link href="/login" className="font-bold underline">
+            登入
+          </Link>
+          ：行程的鑰匙只存在這台電腦的瀏覽器裡，換電腦或清除瀏覽器資料就打不開了。登入之後，會自動存到你的帳號。
+        </p>
+      )}
+
+      <form
+        onSubmit={handleSubmit}
+        className="mt-6 mb-8 flex flex-wrap items-end gap-3 rounded-md border border-rule bg-board p-5"
+      >
+        <label className="flex min-w-48 flex-1 flex-col gap-1 text-sm font-bold">
+          行程名稱
+          <input
+            value={title}
+            onChange={(e) => setTitle(e.target.value)}
+            required
+            placeholder="例如：京都三日遊"
+            className="field font-normal"
+          />
+        </label>
+        <label className="flex w-24 flex-col gap-1 text-sm font-bold">
+          天數
+          <input
+            type="number"
+            min={1}
+            max={60}
+            value={days}
+            onChange={(e) => setDays(Number(e.target.value))}
+            className="field font-num font-normal"
+          />
+        </label>
+        <label className="flex flex-col gap-1 text-sm font-bold">
+          出發日（可以不填）
+          <input
+            type="date"
+            value={startDate}
+            onChange={(e) => setStartDate(e.target.value)}
+            className="field font-num font-normal"
+          />
+        </label>
+        <button
+          type="submit"
+          disabled={create.isPending}
+          className="rounded-md bg-ink px-6 py-2.5 font-bold text-white hover:bg-ink/85 disabled:opacity-50"
+        >
+          {create.isPending ? "建立中…" : "建立行程"}
+        </button>
+        {create.isError && (
+          <p className="w-full text-sm text-[#E5302F]">
+            建立失敗：{create.error.message}
+          </p>
+        )}
+      </form>
+
+      {isPending && <p className="text-ink-2">載入中…</p>}
+      {isError && (
+        <p className="rounded-md border-l-4 border-[#E5302F] bg-board p-3">
+          讀取行程失敗：請確認後端（uvicorn）有在跑
+        </p>
+      )}
+      {trips?.length === 0 && (
+        <p className="text-ink-2">還沒有行程，先建立一個吧！</p>
+      )}
+
+      <ul className="grid gap-4 sm:grid-cols-2">
+        {trips?.map((trip) => (
+          <li
+            key={trip.id}
+            className="flex items-center justify-between gap-3 rounded-md border border-rule bg-board p-5"
+          >
+            <Link href={`/trips/${trip.id}`} className="group min-w-0 flex-1">
+              <h2 className="text-xl font-black group-hover:underline">
+                {trip.title}
+              </h2>
+              <div className="mt-1 text-sm">
+                <TripMeta days={trip.days} startDate={trip.start_date} />
+              </div>
+            </Link>
+            <button
+              type="button"
+              onClick={() => handleDelete(trip.id, trip.title)}
+              className="px-2 text-sm text-ink-2 hover:text-[#E5302F]"
+            >
+              刪除
+            </button>
+          </li>
+        ))}
+      </ul>
+    </main>
+  );
+```
+
+- `<label>` 加 `font-bold`（標籤的字變粗），所以裡面的 `<input>` 要加 `font-normal`，不然打進去的字也會跟著變粗。
+- `group` / `group-hover:underline`：第 2 段首頁的車站用過。滑鼠移到整張卡片的連結上，標題就加底線。
+- `<div className="mt-1 text-sm">` 包住 `TripMeta`：卡片裡的字小一點，`text-sm` 會傳給裡面。
+
+#### 步驟 44：登入頁 `app/login/page.tsx` 的 `return (...)` 整段換掉
+
+```tsx
+  return (
+    <main className="mx-auto max-w-sm px-4 py-12">
+      <h1 className="text-3xl font-black">{isLogin ? "登入" : "註冊"}</h1>
+
+      <form
+        onSubmit={handleSubmit}
+        className="mt-6 flex flex-col gap-4 rounded-md border border-rule bg-board p-6"
+      >
+        {!isLogin && (
+          <label className="flex flex-col gap-1 text-sm font-bold">
+            名字
+            <input
+              value={name}
+              onChange={(e) => setName(e.target.value)}
+              required
+              maxLength={30}
+              className="field font-normal"
+            />
+          </label>
+        )}
+        <label className="flex flex-col gap-1 text-sm font-bold">
+          Email
+          <input
+            type="email"
+            value={email}
+            onChange={(e) => setEmail(e.target.value)}
+            required
+            autoComplete="email"
+            className="field font-normal"
+          />
+        </label>
+        <label className="flex flex-col gap-1 text-sm font-bold">
+          {isLogin ? "密碼" : "密碼（至少 8 個字）"}
+          <input
+            type="password"
+            value={password}
+            onChange={(e) => setPassword(e.target.value)}
+            required
+            minLength={isLogin ? undefined : 8}
+            maxLength={128}
+            autoComplete={isLogin ? "current-password" : "new-password"}
+            className="field font-normal"
+          />
+        </label>
+
+        {submit.isError && (
+          <p className="text-sm text-[#E5302F]">{submit.error.message}</p>
+        )}
+
+        <button
+          type="submit"
+          disabled={submit.isPending}
+          className="rounded-md bg-ink px-6 py-2.5 font-bold text-white hover:bg-ink/85 disabled:opacity-50"
+        >
+          {submit.isPending ? "處理中…" : isLogin ? "登入" : "註冊"}
+        </button>
+      </form>
+
+      <p className="mt-4 text-center text-sm text-ink-2">
+        {isLogin ? "還沒有帳號？" : "已經有帳號了？"}
+        <button
+          type="button"
+          onClick={switchMode}
+          className="font-bold text-ink underline"
+        >
+          {isLogin ? "註冊" : "登入"}
+        </button>
+      </p>
+    </main>
+  );
+```
+
+#### 步驟 45：測試
+
+確認前後端都在跑。
+
+**① 編輯頁**（http://localhost:3000/trips → 點一個行程）
+
+1. 標題下面是「3 天　2026-12-20 出發」，中間沒有 `・`。
+2. 景點池：一列一個，中間有細線。已經排的景點右邊是路線標誌（第 1 天紅色的 1、第 2 天藍色的 2），滑鼠移上去出現「排在第 N 天」。
+3. 改一段交通方式 → 深藍色的「有變更還沒儲存」看板出現，景點池的「排到第 N 天」變淡、按不下去。按「取消」。
+4. 景點池的搜尋框打兩個字以上 → 建議清單是白底細框，滑鼠移上去變灰。
+5. 分享區：沒分享時是深藍外框的膠囊按鈕；分享中是白色站牌，按「複製」變成「已複製 ✓」。
+
+**② 「我的行程」**
+
+1. 卡片是白底細框，滑鼠移上去標題加底線。
+2. 打開一個無痕視窗（`Cmd + Shift + N`）看同一頁 → 上方有深藍左框的「你還沒登入」提醒。
+
+**③ 登入頁**
+
+在無痕視窗點右上角「登入／註冊」→ 白色站牌上的表單、深藍色按鈕；按「註冊」切換，多出「名字」欄位。
+
+**④ 手機寬度**
+
+`Cmd + Shift + M` → 三頁都不能左右捲；編輯頁的分享區，網址在第一行，按鈕換到第二行。
+
+### 3. 這一段結束後的資料夾
+
+```
+frontend/app/
+├── components/
+│   ├── DayBadge.tsx          ← 新增：路線標誌（彩色圓圈 ＋ 第幾天）
+│   ├── DayTabs.tsx           ← 改：用 DayBadge
+│   ├── GooglePlaceSearch.tsx ← 改：新樣式、用 field
+│   ├── ShareBox.tsx          ← 改：站牌樣式
+│   └── TripMeta.tsx          ← 新增：「3 天　出發日」
+├── globals.css               ← 改：@utility field
+├── login/page.tsx            ← 改：新樣式
+├── share/[token]/page.tsx    ← 改：用 TripMeta
+├── trips/page.tsx            ← 改：新樣式、用 TripMeta
+└── trips/[tripId]/page.tsx   ← 改：標題、景點池、草稿看板
+```
+
+### 4. 跟原專案對照
+
+| 項目 | 原專案 | 我們 |
+|---|---|---|
+| 景點池「排在哪一天」 | 灰色小標籤「Day1」 | 那一天的路線標誌（彩色圓圈） |
+| 「我的行程」卡片 | 上面一張大照片（第一個景點） | 白色站牌：行程名稱、天數、出發日 |
+| 登入 | 導覽列打開的彈出視窗 | 獨立的 `/login` 頁（第 8 課就決定了），這次換樣式 |
+| 重複的樣式 | 每個地方各寫一份 class | 輸入框用 `@utility field`；天數、出發日做成 `TripMeta` |
+
+### 5. 常見踩雷
+
+| 症狀 | 原因 | 解法 |
+|---|---|---|
+| 輸入框沒有框線，跟沒加樣式一樣 | `globals.css` 沒加 `@utility field`，或沒存檔 | 對照步驟 35；還是沒有的話，用第 1 段的方法：停掉 `npm run dev`，`rm -rf .next`，再開 |
+| 輸入框裡打的字是粗體 | `<label>` 有 `font-bold`，`<input>` 少了 `font-normal` | 對照步驟 43、44 |
+| `Cannot find name 'lineColor'`（DayTabs） | 步驟 37 把 `import { lineColor } ...` 也刪了 | 加回來：按鈕外框還在用 |
+| `Cannot find name 'day'` | 景點池的 `map` 裡少了 `const day = scheduledDay.get(place.id);`，或還是寫 `=> (`，沒有改成大括號再 `return` | 對照步驟 42 ④ |
+| 手機上分享區的網址框只剩幾個字 | 網址框還是 `min-w-0` | 改成 `min-w-48` |
+
+### 📌 這一段的 3 個重點
+
+1. **用到第三次就抽出來**：`DayBadge`（路線標誌）、`TripMeta`（天數、出發日）。
+2. **一串樣式取一個名字**：`@utility field { @apply ...; }`，之後寫 `className="field"`。
+3. **同一種意思用同一種樣子**：深藍看板是「網站在跟你說事情」、紅色左框是出錯、路線色只用在「哪一天」。
+
+### 6. 小測驗
+
+（提示：每題都可以用「如果不這樣做，會發生什麼壞事？」來想。）
+
+1. 「你還沒登入」的提醒，為什麼不用橘色？
+2. `TripMeta` 為什麼不自己加 `mt-2`，而是讓用它的地方包一層 `<div className="mt-2">`？
+3. 輸入框的樣式用 `@utility field`，`TripMeta` 卻做成元件。兩個的差別在哪？
+4. 分享區的網址框為什麼從 `min-w-0` 改成 `min-w-48`？
+
+<details>
+<summary>點開看解答</summary>
+
+1. 橘色是第 4 天的路線色。路線色只用在「哪一天」，提醒也用橘色的話，看的人會以為跟第 4 天有關。提醒改用深藍左框，跟「出錯」的紅色左框是同一個樣子，只是顏色不同。
+2. 三個地方要的距離不一樣：編輯頁、分享頁標題下面是 `mt-2`，「我的行程」卡片裡是 `mt-1`。元件自己加死了的話，每個地方都只能是同一個距離。元件只管自己長什麼樣子，放在哪、離別人多遠，由用它的地方決定。
+3. `field` 只是一串樣式，沒有內容、沒有邏輯，每個輸入框的 `type`、`value`、`onChange` 都不一樣，用 `className="field"` 最簡單。`TripMeta` 有內容（天數、出發日），還要判斷「沒有出發日就不顯示」，這是邏輯，所以做成元件。
+4. `min-w-0` 允許它被擠到 0。手機上一行要放「分享中」、網址、三個按鈕，網址框就被擠到只剩幾個字，看不出是什麼連結。`min-w-48` 規定最少 192px，放不下時，因為外層有 `flex-wrap`，後面的按鈕會換到下一行。
+
+</details>
+
+#### 你的實作紀錄（2026-11-24）
+
+- 10 個檔都正確。`globals.css`、`DayBadge.tsx`、`TripMeta.tsx`、`ShareBox.tsx`、`GooglePlaceSearch.tsx`、分享頁、登入頁跟教材一模一樣；編輯頁只差編輯器自動換行。
+- 兩個地方 import 用了相對路徑：`DayTabs.tsx` 的 `"./DayBadge"`、「我的行程」的 `"../components/TripMeta"`。跟第 2 段 `HomeHero` 一樣，找得到同一個檔案，功能相同；同一個檔案裡其他都用 `@/`，統一比較好讀。
+- `DayTabs.tsx` 的 `<DayBadge day={day} />第 {day} 天` 寫在同一行：JSX 換行和不換行畫出來一樣，中間的空隙是按鈕的 `gap-2` 給的。
+- 型別檢查、lint 都通過。你的 3000 送出來的 CSS 裡有 `.field`，這次沒遇到快取問題。
+- 把你的 10 個檔複製到 scratch，接上 `pretest14` 看：編輯頁景點池的路線標誌（紅 1 ×4、藍 2 ×1）、草稿看板、Google 建議清單、分享區；「我的行程」沒登入的深藍左框提醒；登入頁；分享頁。手機寬度三頁都不會左右捲，沒有錯誤。
+
+---
+
+## 第 4 段下：時間選單、景點池照片
+
+這一段做兩件事：
+
+1. **自己做的時間選單**：瀏覽器內建的 `<input type="time">` 在中文介面會顯示「上午 11:00」，每個瀏覽器長得也不一樣。換成自己做的：24 小時制，一格一格點，像車站的時刻表。
+2. **景點池加照片**：每個景點左邊一張小照片。
+
+### 開始前的測試結果（2026-11-24）
+
+一樣在 scratch 用 `pretest14` 測，**你的資料一筆都沒動**。
+
+**時間選單**（京都三日遊第 1 天）
+
+- 點第 1 站的「11:00」→ 選單打開，目前的「11」時、「00」分是深藍底。
+- 點「14」→ 變成 14:00，選單還開著；再點「30」分 → 變成 14:30，選單自己關起來，上面出現「有變更還沒儲存」。
+- 按 `Esc` → 選單關起來，焦點回到時間按鈕上。點選單外面 → 也會關起來。
+- 第 3 站按「清除」→ 變成 `--:--`。第 4 站的離開時間點 17、45 → 17:45。
+- 按「儲存」→ 出現「第 1 站的離開時間比抵達時間早」。
+  - 原因：第 1 站抵達 14:30、離開 12:00，這是第 6 課後端就有的檢查。
+- 改成 11:30 再存 → 存進去了。重新整理後，11:30、清掉的時間、17:45 都還在。
+- 手機寬度：選單從畫面最下面滑出來，寬度剛好是整個畫面（0～390），沒有左右捲。
+
+**景點池照片**
+
+- 8 個景點有 6 張照片。
+- 「花見小路」沒有照片：第 3 段就知道，Google 本來就沒有。
+- 「銀閣寺」也沒有照片：這筆是第 7 課用 Google 搜尋框加的，當時點到的是銀閣寺那一帶的**地址**（Google 的類型是 `premise`、`street_address`），不是寺廟本身，地址沒有照片。
+  - 要照片的話：在景點池的搜尋框重新搜「銀閣寺」，挑寺廟那一筆加進來，再把舊的移除。
+- 型別檢查、lint 都通過，主控台沒有錯誤。
+
+### 1. 學到的觀念
+
+#### 為什麼不用瀏覽器內建的時間框
+
+| | `<input type="time">` | 自己做的 `TimePopover` |
+|---|---|---|
+| 顯示 | 照電腦的語言：中文是「上午 11:00」 | 一律 `11:00`（24 小時制） |
+| 長相 | 每個瀏覽器不一樣，改不太動 | 跟網站其他地方一樣 |
+| 選法 | 用鍵盤打、或瀏覽器自己的小選單 | 點「時」、點「分」，像看時刻表 |
+
+代價是要自己處理一些瀏覽器本來幫你做好的事：打開、關起來、點外面要關、按 `Esc` 要關。
+
+#### 點外面就關起來
+
+```tsx
+useEffect(() => {
+  if (!open) return; // 沒打開就不用聽
+
+  function handlePointerDown(e: PointerEvent) {
+    if (!boxRef.current?.contains(e.target as Node)) {
+      setOpen(false); // 點到的東西不在外框裡面 → 關起來
+    }
+  }
+  document.addEventListener("pointerdown", handlePointerDown);
+  return () => document.removeEventListener("pointerdown", handlePointerDown);
+}, [open]);
+```
+
+- `document.addEventListener("pointerdown", ...)`：整個頁面任何地方按下去，都會通知我們。`pointerdown` 包含滑鼠和手指。
+- `boxRef.current.contains(e.target)`：點到的東西，在不在「按鈕 ＋ 選單」這個外框裡面。不在，就是點到外面了。
+- 只在打開的時候聽（`if (!open) return;`），關起來就把耳朵拿掉（`return () => ...remove...`）。這跟第 5 課 SSE 的 `es.close()`、第 3 段的 `observer.disconnect()` 一樣：`useEffect` 開了什麼，收拾的時候就關掉什麼。
+
+一頁有 8 個時間按鈕，如果每個都一直在聽，點一下頁面就要跑 8 次檢查。只在打開的那一個聽，比較省。
+
+#### 按 `Esc` 關掉，焦點要還回去
+
+用鍵盤的人按 `Tab` 走到時間按鈕、按 `Enter` 打開選單。按 `Esc` 關掉之後，如果焦點不見了（回到整頁的最上面），他就要重新 `Tab` 一大段。所以關掉時用 `buttonRef.current?.focus()`，讓焦點回到時間按鈕上。
+
+#### 手機從下面滑出來
+
+```
+fixed inset-x-0 bottom-0 ...            ← 手機：貼在畫面最下面，整個寬度
+sm:absolute sm:top-full sm:left-0 sm:w-64 ...  ← 電腦：掛在按鈕下面，寬 16rem
+```
+
+手機上「離開時間」的按鈕在畫面右半邊。如果選單也掛在按鈕下面、寬 16rem，右邊會超出螢幕，整頁就能左右捲。所以手機改成從最下面滑出來，這種樣式叫 **bottom sheet**，手機 App 很常見。
+
+`sm:` 開頭的是「螢幕寬 640px 以上才用」，沒有 `sm:` 的是手機。外框也一樣：`className="sm:relative"`，只有電腦上才當選單的定位點。
+
+#### 一樣的邏輯，做成自己的 hook
+
+第 3 段的 `PlacePhoto` 裡有一大段：盯著框、捲到附近才拿照片。景點池的小照片要做一模一樣的事，只是畫出來的樣子不同（小方塊、沒有下面那一行）。
+
+| 要共用的是 | 做成 | 例子 |
+|---|---|---|
+| 畫面（長什麼樣子） | 元件 | `DayBadge`、`TripMeta`、`RouteRail` |
+| 邏輯（什麼時候拿、怎麼拿） | hook | `useMe`、`useMyTrips`（第 8 課）、這次的 `usePlacePhoto` |
+
+`usePlacePhoto` 把 `useRef`、`useState`、`useEffect`、`useQuery` 包在一起，最後回傳 `{ boxRef, photo, isError }`。用的人只要把 `boxRef` 放到自己的框上：
+
+```tsx
+const { boxRef, photo } = usePlacePhoto(destinationId);
+return <div ref={boxRef}>...</div>;
+```
+
+`queryKey` 一樣是 `["photo", 景點 id]`。所以搜尋頁看過金閣寺的照片，同一頁開著再進編輯頁，景點池的金閣寺不會再花一次額度。
+
+#### 小照片的出處
+
+第 3 段說過：Google 的照片要標出拍照的人。但景點池的小照片只有 48px，寫不下名字。
+
+Google 的規定允許這種情況：**位置不夠的話可以不寫，但使用者要能點開看大圖和完整的出處。** 所以：
+
+- 點小照片 → 打開 Google 地圖上的那張照片（`maps_uri`），那裡有拍照的人。
+- 滑鼠移上去 → 先用 `title` 顯示「照片：作者」。
+- 景點池最下面寫一行「照片來自 Google Maps，點照片可以看大圖和拍照的人」。
+
+### 2. 實作步驟
+
+這一段**只改前端**，共 6 個檔：3 個新檔、3 個修改。
+
+#### 步驟 46：新增 `app/lib/usePlacePhoto.ts`
+
+```ts
+import { useQuery } from "@tanstack/react-query";
+import { useEffect, useRef, useState } from "react";
+
+import { getDestinationPhoto } from "@/app/lib/api";
+
+// 景點照片：框捲到畫面附近才去拿（每拿一張都算 Google 的額度）
+// 搜尋結果的卡片（PlacePhoto）和景點池的小照片（PlaceThumb）都用這個
+export function usePlacePhoto(destinationId: number) {
+  const boxRef = useRef<HTMLDivElement>(null); // 照片的框，等一下請瀏覽器盯著它
+  const [nearScreen, setNearScreen] = useState(false); // 框有沒有捲到畫面附近過
+
+  useEffect(() => {
+    const box = boxRef.current;
+    if (!box) return;
+    // 請瀏覽器幫忙盯著這個框：進到畫面、或離畫面不到 200px，就通知我們
+    const observer = new IntersectionObserver(
+      // 瀏覽器有時會一次送好幾筆（例如很快就捲過去），只要有一筆說「進來了」就算
+      (entries) => {
+        if (entries.some((entry) => entry.isIntersecting)) {
+          setNearScreen(true);
+          observer.disconnect(); // 看到一次就夠了，不用再盯
+        }
+      },
+      { rootMargin: "200px" },
+    );
+    observer.observe(box);
+    // 收拾：框不見了（例如換搜別的城市），也不用再盯
+    return () => observer.disconnect();
+  }, []);
+
+  const { data: photo, isError } = useQuery({
+    queryKey: ["photo", destinationId], // 卡片和景點池用同一個 key：同一個景點只拿一次
+    queryFn: () => getDestinationPhoto(destinationId),
+    enabled: nearScreen, // 還沒捲到附近，就先不要拿
+    staleTime: Infinity, // 這一頁開著的時候，同一個景點不要拿第二次（又算一次額度）
+    retry: false,
+  });
+
+  // boxRef 交給用的人，放到照片的框上
+  return { boxRef, photo, isError };
+}
+```
+
+裡面的程式就是第 3 段 `PlacePhoto` 上半部，整段搬過來，最後多一行 `return`。
+
+#### 步驟 47：`app/components/PlacePhoto.tsx` 改上半部
+
+`"use client";` 的下面，到 `return (` 的上面，**全部**換成：
+
+```tsx
+import { usePlacePhoto } from "@/app/lib/usePlacePhoto";
+
+type Props = {
+  destinationId: number;
+  name: string; // 景點名稱：圖片載不出來、或用螢幕閱讀器的人，會看到（聽到）這個
+};
+
+// 搜尋結果卡片上的照片：捲到畫面附近才去拿，下面標出拍照的人
+export default function PlacePhoto({ destinationId, name }: Props) {
+  // 什麼時候拿、怎麼拿，都在 usePlacePhoto 裡；這裡只管畫出來
+  const { boxRef, photo, isError } = usePlacePhoto(destinationId);
+
+```
+
+`return (...)` 那一大段畫面**不用動**。原本上面的 import（`useQuery`、`useEffect`、`useRef`、`useState`、`getDestinationPhoto`）都搬到 hook 裡了，這裡一起刪掉。
+
+#### 步驟 48：新增 `app/components/PlaceThumb.tsx`
+
+```tsx
+"use client";
+
+import { usePlacePhoto } from "@/app/lib/usePlacePhoto";
+
+type Props = {
+  destinationId: number;
+  name: string;
+};
+
+// 景點池裡的小照片。位置太小，寫不下拍照的人，
+// 所以點照片會打開 Google 地圖，在那裡看大圖和拍照的人（Google 允許這樣做）
+export default function PlaceThumb({ destinationId, name }: Props) {
+  const { boxRef, photo } = usePlacePhoto(destinationId);
+
+  return (
+    <div
+      ref={boxRef}
+      className="h-12 w-12 shrink-0 overflow-hidden rounded-md bg-platform"
+    >
+      {photo && (
+        <a
+          href={photo.maps_uri ?? undefined}
+          target="_blank"
+          rel="noreferrer"
+          // 滑鼠移上去，先看到拍照的人
+          title={photo.author_name ? `照片：${photo.author_name}` : undefined}
+        >
+          {/* 不用 next/image 的原因跟 PlacePhoto 一樣：Google 不准存照片 */}
+          {/* eslint-disable-next-line @next/next/no-img-element */}
+          <img src={photo.url} alt={name} className="h-full w-full object-cover" />
+        </a>
+      )}
+    </div>
+  );
+}
+```
+
+- 沒有照片、或拿照片失敗：就是一個灰色小方塊，不另外寫字（太小了寫不下）。
+- `shrink-0`：景點名稱很長的時候，照片不會被擠扁。
+
+#### 步驟 49：新增 `app/components/TimePopover.tsx`
+
+```tsx
+"use client";
+
+import { useEffect, useRef, useState } from "react";
+
+// 時：00～23。分：每 5 分鐘一格。padStart(2, "0")：補成兩位數，7 → "07"
+const HOURS = Array.from({ length: 24 }, (_, h) => String(h).padStart(2, "0"));
+const MINUTES = Array.from({ length: 12 }, (_, i) =>
+  String(i * 5).padStart(2, "0"),
+);
+
+type Props = {
+  label: string; // 「抵達」或「離開」
+  value: string | null; // 例如 "09:00:00" 或 "09:00"；還沒填是 null
+  onChange: (value: string | null) => void;
+};
+
+// 時間選單：點按鈕打開，像車站的時刻表一樣一格一格點；24 小時制，不會出現「上午／下午」
+export default function TimePopover({ label, value, onChange }: Props) {
+  const [open, setOpen] = useState(false);
+  const boxRef = useRef<HTMLDivElement>(null); // 按鈕 ＋ 面板的外框：在這外面點，就關起來
+  const buttonRef = useRef<HTMLButtonElement>(null); // 按 Esc 關掉後，把焦點還給按鈕
+
+  const hour = value?.slice(0, 2) ?? null; // "09:30:00" → "09"
+  const minute = value?.slice(3, 5) ?? null; // "09:30:00" → "30"
+
+  // 打開的時候才聽：點到外面、或按 Esc，就關起來
+  useEffect(() => {
+    if (!open) return;
+
+    function handlePointerDown(e: PointerEvent) {
+      // contains：點到的東西在不在外框裡面
+      if (!boxRef.current?.contains(e.target as Node)) {
+        setOpen(false);
+      }
+    }
+    function handleKeyDown(e: KeyboardEvent) {
+      if (e.key === "Escape") {
+        setOpen(false);
+        buttonRef.current?.focus();
+      }
+    }
+
+    document.addEventListener("pointerdown", handlePointerDown);
+    document.addEventListener("keydown", handleKeyDown);
+    // 收拾：關起來、或這一站被刪掉時，不要再聽
+    return () => {
+      document.removeEventListener("pointerdown", handlePointerDown);
+      document.removeEventListener("keydown", handleKeyDown);
+    };
+  }, [open]);
+
+  // 點了「時」：分鐘沿用原本的，沒有就是 00
+  function pickHour(h: string) {
+    onChange(`${h}:${minute ?? "00"}`);
+  }
+  // 點了「分」：時沿用原本的，沒有就是 00；選完分鐘通常就好了，順便關起來
+  function pickMinute(m: string) {
+    onChange(`${hour ?? "00"}:${m}`);
+    setOpen(false);
+  }
+
+  return (
+    <div ref={boxRef} className="sm:relative">
+      <button
+        ref={buttonRef}
+        type="button"
+        onClick={() => setOpen(!open)}
+        aria-label={`${label}時間`}
+        aria-expanded={open}
+        aria-haspopup="dialog"
+        className="rounded-md border border-rule bg-board px-2 py-0.5 font-num font-bold hover:border-ink"
+      >
+        {/* 只顯示「時:分」；還沒填就顯示 --:-- */}
+        {value ? value.slice(0, 5) : <span className="text-ink-2">--:--</span>}
+      </button>
+
+      {open && (
+        <div
+          role="dialog"
+          aria-label={`選擇${label}時間`}
+          // 手機：從畫面最下面滑出來，整個寬度（不會超出螢幕）
+          // 電腦（sm 以上）：掛在按鈕下面，寬 16rem
+          className="fixed inset-x-0 bottom-0 z-30 rounded-t-md border border-rule bg-board p-4 shadow-lg sm:absolute sm:inset-x-auto sm:bottom-auto sm:top-full sm:left-0 sm:mt-1 sm:w-64 sm:rounded-md sm:p-3"
+        >
+          <div className="mb-2 flex items-center justify-between">
+            <p className="text-sm font-bold">{label}時間</p>
+            <button
+              type="button"
+              onClick={() => {
+                onChange(null);
+                setOpen(false);
+              }}
+              className="text-sm text-ink-2 hover:text-[#E5302F]"
+            >
+              清除
+            </button>
+          </div>
+
+          <p className="mb-1 text-xs text-ink-2">時</p>
+          <div className="grid grid-cols-6 gap-1">
+            {HOURS.map((h) => (
+              <button
+                key={h}
+                type="button"
+                onClick={() => pickHour(h)}
+                aria-pressed={h === hour}
+                className={`rounded py-1 font-num text-sm font-bold ${
+                  h === hour ? "bg-ink text-white" : "hover:bg-platform"
+                }`}
+              >
+                {h}
+              </button>
+            ))}
+          </div>
+
+          <p className="mt-3 mb-1 text-xs text-ink-2">分</p>
+          <div className="grid grid-cols-6 gap-1">
+            {MINUTES.map((m) => (
+              <button
+                key={m}
+                type="button"
+                onClick={() => pickMinute(m)}
+                aria-pressed={m === minute}
+                className={`rounded py-1 font-num text-sm font-bold ${
+                  m === minute ? "bg-ink text-white" : "hover:bg-platform"
+                }`}
+              >
+                {m}
+              </button>
+            ))}
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}
+```
+
+- `Array.from({ length: 24 }, (_, h) => ...)`：做一個 24 格的陣列，每一格用 `h`（0～23）算出來。第 1 段 `DayTabs` 的 `dayNumbers` 也是這樣做的。
+- `value?.slice(0, 2)`：後端給的是 `"09:30:00"`，自己選的是 `"09:30"`，前兩個字都是「時」、第 4、5 個字都是「分」，所以兩種都能拆。
+- `onChange("14:30")`：只送「時:分」，後端兩種寫法都收。
+- `aria-pressed`：告訴螢幕閱讀器「這一格是現在選的」，跟 `DayTabs` 一樣。
+- `aria-expanded`、`aria-haspopup="dialog"`：告訴螢幕閱讀器「這個按鈕會打開一個小視窗，現在開著／關著」。
+- 分鐘是每 5 分鐘一格。原本存的時間如果是 13:07，按鈕上還是顯示 13:07，只是選單裡沒有一格亮起來。
+
+#### 步驟 50：`app/components/SortableStop.tsx` 改三個地方
+
+**① import** 多一行（`import RouteRail ...` 的下面）：
+
+```tsx
+import TimePopover from "@/app/components/TimePopover";
+```
+
+**② 刪掉 `toInputValue`**：上面這一段整個不用了，刪掉（連同上面那行註解）：
+
+```tsx
+// 後端回 "09:00:00"，時間輸入框要的是 "09:00"
+function toInputValue(time: string | null) {
+  return time?.slice(0, 5) ?? "";
+}
+```
+
+**③ 兩個時間框**：`<div className="mt-1 flex flex-wrap items-center gap-1 font-num">` 那一整塊（兩個 `<input type="time">`），換成：
+
+```tsx
+        <div className="mt-1 flex flex-wrap items-center gap-1 font-num">
+          <TimePopover
+            label="抵達"
+            value={item.arrival_time}
+            onChange={(value) => onTimeChange("arrival_time", value)}
+          />
+          –
+          <TimePopover
+            label="離開"
+            value={item.departure_time}
+            onChange={(value) => onTimeChange("departure_time", value)}
+          />
+        </div>
+```
+
+`onTimeChange` 本來就收「時間或 `null`」，`TimePopover` 給的也是，直接接上去。
+
+#### 步驟 51：編輯頁 `app/trips/[tripId]/page.tsx` 改三個地方
+
+**① import** 多一行（`import GooglePlaceSearch ...` 的下面）：
+
+```tsx
+import PlaceThumb from "@/app/components/PlaceThumb";
+```
+
+**② 景點池的每一列**：`<li ...>` 的 `className` 把 `gap-2` 改成 `gap-3`，裡面最前面多放 `<PlaceThumb />`：
+
+```tsx
+                <li
+                  key={place.id}
+                  className="flex items-center gap-3 border-b border-rule py-3 last:border-b-0"
+                >
+                  <PlaceThumb
+                    destinationId={place.id}
+                    name={place.place_name}
+                  />
+                  <div className="min-w-0 flex-1">
+```
+
+（`<div className="min-w-0 flex-1">` 和下面的都不變。）
+
+**③ 景點池的 `</ul>` 下面、`</section>` 上面**多一段：
+
+```tsx
+          {/* Google 規定：顯示 Google 的照片要標出處。小照片寫不下拍照的人，點照片就看得到 */}
+          {placesQuery.data && placesQuery.data.length > 0 && (
+            <p className="mt-3 text-xs text-ink-2">
+              照片來自 Google Maps，點照片可以看大圖和拍照的人
+            </p>
+          )}
+```
+
+注意：編輯頁有兩個 `</section>`，這裡是**第一個**（左邊景點池的），不是右邊每日行程的。
+
+#### 步驟 52：測試
+
+確認前後端都在跑，打開一個有排景點的行程。
+
+**① 時間選單**
+
+1. 點某一站的時間 → 選單打開，現在的時、分是深藍底。
+2. 點一個「時」→ 時間馬上變，選單還開著；再點一個「分」→ 時間變好，選單自己關起來，上面出現「有變更還沒儲存」。
+3. 再打開 → 按 `Esc` 關起來；再打開 → 點選單外面也會關起來。
+4. 打開 → 按「清除」→ 變成 `--:--`。
+5. 故意把某一站的抵達時間改得比離開時間晚，按「儲存」→ 出現「第 N 站的離開時間比抵達時間早」。改回來再存 → 存得進去，重新整理後時間還在。
+
+**② 鍵盤**
+
+按 `Tab` 走到某個時間按鈕 → `Enter` 打開 → `Tab` 走到選單裡的格子 → `Enter` 選 → 再打開按 `Esc` → 焦點回到時間按鈕上（按鈕外面有藍色的框）。
+
+**③ 景點池照片**
+
+1. 每一列左邊有一張小照片（沒有照片的是灰色方塊，例如花見小路）。
+2. 滑鼠移到照片上 → 出現「照片：（拍照的人）」。點照片 → 新分頁打開 Google 地圖上的那張照片。
+3. 景點池最下面有一行「照片來自 Google Maps……」。
+
+**④ 手機**
+
+`Cmd + Shift + M` 選一支手機 → 點某一站的「離開」時間 → 選單從畫面最下面滑出來，整頁不能左右捲。
+
+### 3. 這一段結束後的資料夾
+
+```
+frontend/app/
+├── components/
+│   ├── PlacePhoto.tsx     ← 改：上半部換成 usePlacePhoto
+│   ├── PlaceThumb.tsx     ← 新增：景點池的小照片
+│   ├── SortableStop.tsx   ← 改：時間框換成 TimePopover
+│   └── TimePopover.tsx    ← 新增：自己做的時間選單
+├── lib/
+│   └── usePlacePhoto.ts   ← 新增：捲到附近才拿照片（hook）
+└── trips/[tripId]/page.tsx ← 改：景點池加小照片和出處
+```
+
+### 4. 跟原專案對照
+
+| 項目 | 原專案 | 我們 |
+|---|---|---|
+| 時間選單 | 彈出一個小框，裡面兩個下拉選單（時、分），再按「套用」 | 一格一格點，點了就生效；手機從下面滑出來；`Esc` 可以關 |
+| 點外面關起來 | `mousedown` | `pointerdown`（滑鼠和手指都算），只在打開的時候聽 |
+| 景點池、每日行程的小照片 | 都有，沒有標出處 | 景點池有；點照片可以看 Google 地圖上的大圖和拍照的人，最下面寫「照片來自 Google Maps」 |
+| 拿照片的邏輯 | 每個用到的元件各自呼叫 `fetchPlaceThumb` | 做成 `usePlacePhoto` hook，卡片和小照片共用 |
+
+### 5. 常見踩雷
+
+| 症狀 | 原因 | 解法 |
+|---|---|---|
+| 點選單裡的格子，選單就關了，時間沒變 | `boxRef` 沒有放在包住「按鈕 ＋ 選單」的外層 `<div>` 上，點選單也被當成點外面 | 對照步驟 49：`<div ref={boxRef} ...>` 是最外層 |
+| 選單打開後，點外面關不起來 | `useEffect` 最後的陣列少了 `open`，打開之後沒有重新開始聽 | `[open]` |
+| 手機上選單跑出畫面右邊、可以左右捲 | 選單的 class 少了沒有 `sm:` 的那一半（`fixed inset-x-0 bottom-0`） | 對照步驟 49 |
+| 選單被下面的地圖蓋住 | 少了 `z-30` | 對照步驟 49 |
+| `Cannot find name 'toInputValue'` | 步驟 50 刪了函式，但下面的 `<input type="time">` 還沒換掉 | 步驟 50 ③ |
+| lint 說 `PlacePhoto.tsx` 的 `'useQuery' is defined but never used` | 上半部換成 hook 了，舊的 import 沒刪 | 步驟 47：舊的 import 一起刪 |
+| 「照片來自 Google Maps」那一行跑到右邊每日行程的最下面 | 步驟 51 ③ 貼到第二個 `</section>` 上面了 | 移到第一個 `</section>`（景點池的）上面 |
+| 某個景點一直是灰色方塊 | Google 沒有這個地點的照片（例如花見小路），或當初加的是地址不是景點（例如銀閣寺） | 不是程式的問題；需要的話重新用 Google 搜尋框加一次正確的地點 |
+
+### 📌 這一段的 3 個重點
+
+1. **自己做選單，要自己處理打開、關起來**：點外面用 `document` 的 `pointerdown` ＋ `contains`，按 `Esc` 要把焦點還給按鈕；只在打開的時候聽，`useEffect` 收拾時拿掉。
+2. **手機和電腦用不同的方式出現**：沒有 `sm:` 是手機（從下面滑出來），`sm:` 是電腦（掛在按鈕下面）。
+3. **共用畫面做元件，共用邏輯做 hook**：`usePlacePhoto` 讓卡片和景點池用同一套「捲到附近才拿」，同一個景點只拿一次。
+
+### 6. 小測驗
+
+（提示：每題都可以用「如果不這樣做，會發生什麼壞事？」來想。）
+
+1. 為什麼 `useEffect` 一開始寫 `if (!open) return;`，不管開關都一直聽 `pointerdown` 不行嗎？
+2. 判斷「點到外面」時，為什麼是看 `boxRef`（按鈕 ＋ 選單的外框），不是只看選單？
+3. 按 `Esc` 關掉時，為什麼要 `buttonRef.current?.focus()`？
+4. 景點池的小照片沒有寫拍照的人，為什麼還符合 Google 的規定？
+
+<details>
+<summary>點開看解答</summary>
+
+1. 也能動，但浪費：一頁有很多個時間按鈕，每個都一直在聽的話，頁面上任何一次點擊都要每一個都檢查一次。只有打開的那一個需要知道「有沒有點到外面」。而且關著的時候還在聽，一點外面就 `setOpen(false)`，雖然本來就是關的，也會讓 React 多做事。
+2. 如果只看選單，點時間按鈕本身也算「外面」：按鈕的 `onClick` 想把選單關起來（`setOpen(!open)`），`pointerdown` 也想關，兩個一起動，可能變成關了又馬上打開。把按鈕和選單包在同一個外框裡，點按鈕就只交給按鈕自己處理。
+3. 選單關掉後，焦點原本在選單裡的格子上，格子不見了，焦點就跑回頁面最上面。用鍵盤的人得重新按很多次 `Tab` 才回得來。把焦點還給時間按鈕，他就從剛才的地方繼續。
+4. Google 的規定是：位置不夠的時候可以不寫，但使用者要能看到有完整出處的大圖。點小照片會打開 Google 地圖上的那張照片，那裡有拍照的人；滑鼠移上去也會先顯示名字。另外景點池最下面寫了「照片來自 Google Maps」。
+
+</details>
+
+#### 你的實作紀錄（2026-11-25）
+
+- `usePlacePhoto.ts`、`TimePopover.tsx`、`SortableStop.tsx` 跟教材一模一樣；`PlaceThumb.tsx` 只差編輯器自動換行；編輯頁在景點池的 `</ul>` 下面多一個空行。型別檢查、lint 都通過。
+- **要補一行**：`PlacePhoto.tsx` 最上面的 `"use client";` 被刪掉了。步驟 47 要換的是 `"use client";` **下面**的內容，這一行要留著。
+  - 現在畫面沒壞：`PlacePhoto` 只被首頁用到，首頁本身是 `"use client"`，它跟著一起在瀏覽器跑。
+  - 但 `PlacePhoto` 裡用了 hook（`usePlacePhoto` 裡有 `useState`、`useEffect`），只能在瀏覽器跑。以後如果哪個沒有 `"use client"` 的頁面（Server Component）直接用它，Next.js 就會報錯。型別檢查和 lint 都抓不到這種事。
+- 把你的 6 個檔複製到 scratch，接上 `pretest14` 看：時間選單（點時、點分、`Esc` 焦點回到按鈕、點外面關、清除、後端擋下「離開比抵達早」、改好再存、重新整理還在）、手機從下面滑出來、景點池 6 張小照片、首頁卡片照片（一打開只拿 9 張）都正確，沒有錯誤。
+
+---
+
+## 第 5 段：回饋
+
+第 5 段拆成兩小段：
+
+| 小段 | 做什麼 | 新套件 |
+|---|---|---|
+| **上** | 做完一件事的通知（例如「第 1 天已儲存」）、儲存成功時噴這一天路線色的彩帶 | `react-hot-toast`、`canvas-confetti` |
+| 下 | 景點加進來、刪掉時的進場、離場動畫 | `motion`（以前叫 `framer-motion`） |
+
+---
+
+## 第 5 段上：通知和彩帶
+
+### 開始前的測試結果（2026-11-25）
+
+一樣在 scratch 用 `pretest14` 測，**你的資料一筆都沒動**。測完把多排進去的那一站刪掉了。
+
+- 「排到第 1 天」→ 下方跳出「已排到第 1 天」。
+- 刪掉一站 → **不跳**通知（那一站就在眼前消失，看得到）。
+- 把第 1 站的抵達時間改成比離開晚，按「儲存」→ 紅色叉叉的「第 1 站的離開時間比抵達時間早」，沒有彩帶。
+- 改回來再存 → 「第 1 天已儲存」，噴出紅色（第 1 天）、深藍、白色的彩帶。
+- 開「減少動態效果」再存 → 一樣有通知，但**沒有彩帶**。
+- 手機寬度：通知在畫面下方，不會左右捲。主控台沒有錯誤。
+- **測試時抓到的問題**：儲存失敗後馬上改好再存，「離開時間比抵達時間早」和「已儲存」兩則通知疊在一起，看起來很矛盾。
+  - 改法：兩則通知用同一個 `id`，新的會直接取代舊的（見下面「同一個 id 會互相取代」）。
+
+### 1. 學到的觀念
+
+#### 什麼時候要跳通知
+
+通知（英文叫 toast，像烤好的吐司從下面跳出來）是畫面下方一個小小的看板，幾秒後自己消失。
+
+原專案幾乎每個動作都跳一個。跳太多，使用者就不看了，真正重要的反而被忽略。我們的規則是：
+
+| 情況 | 要不要跳 | 例子 |
+|---|---|---|
+| 結果在眼前就看得到 | 不用 | 刪掉一站、從景點池移除、首頁「加入＋」變成「✓ 已加入」 |
+| 結果可能看不到 | 要 | 手機上按「排到第 1 天」，每日行程在景點池下面，排進去了也看不到 |
+| 狀態改了，但畫面變化很小 | 要 | 儲存：只是深藍看板不見了，很容易沒注意到 |
+| 出錯 | **一定要** | 錯誤訊息原本在頁面最上面，人在下面操作時根本看不到 |
+
+所以這一段把編輯頁和首頁原本放在上面的紅色錯誤框拿掉，改成跳通知。
+
+#### `<Toaster />`：整個網站放一個
+
+```tsx
+<Toaster position="bottom-center" ... />
+```
+
+`<Toaster />` 是「通知要出現的地方」。放一個在 `providers.tsx`，任何一頁呼叫 `toast.success("...")`，通知都會出現在這裡。
+
+這跟第 5 課的 `QueryClientProvider` 一樣：放在最外層一次，所有頁面都能用。如果忘了放，`toast.success()` 呼叫了也不會有任何畫面。
+
+#### 在 JavaScript 裡用 CSS 變數
+
+通知的樣式是寫在 JavaScript 物件裡的，不能用 Tailwind 的 class：
+
+```tsx
+style: {
+  background: "var(--color-ink)",
+  color: "var(--color-board)",
+}
+```
+
+`var(--color-ink)` 就是第 1 段在 `@theme` 定義的站名藍。4 上的灰色虛線也這樣用過。以後要換顏色，只改 `globals.css` 一個地方，通知也會跟著變。
+
+#### `onError`：出錯的時候做什麼
+
+`useMutation` 除了 `onSuccess`（成功了做什麼），還有 `onError`（出錯了做什麼）：
+
+```tsx
+const removeItem = useMutation({
+  mutationFn: ...,
+  onSuccess: refresh,
+  onError: showError, // showError(error) → toast.error(error.message)
+});
+```
+
+`error.message` 就是後端的 `detail`，第 7 課的 `apiFetch` 已經幫我們拿出來了，例如「第 1 站的離開時間比抵達時間早」。
+
+#### 同一個 `id` 會互相取代
+
+```tsx
+onError: (error) => toast.error(error.message, { id: "save-day" }),
+onSuccess: ... toast.success(`第 ${activeDay} 天已儲存`, { id: "save-day" }),
+```
+
+沒有 `id` 的話，每呼叫一次就多一則通知。給同一個 `id`，新的通知會**直接換掉**舊的。所以：
+
+- 儲存失敗 → 改好再存 → 「失敗」那一則直接變成「已儲存」，不會兩則疊在一起。
+- 連按兩次儲存都失敗 → 只有一則，不會出現兩則一樣的。
+
+#### 彩帶：路線色、尊重「減少動態效果」
+
+```ts
+confetti({
+  colors: [lineColor(day), "#13294B", "#FFFFFF"],
+  disableForReducedMotion: true,
+});
+```
+
+- `canvas-confetti` 會在畫面最上層蓋一張透明的畫布（canvas），在上面畫彩帶，噴完自己清掉。
+- `colors`：原本是彩虹色，改成這一天的路線色加上站名藍、白色。存第 1 天噴紅色，存第 2 天噴藍色。
+- `disableForReducedMotion: true`：系統設定了「減少動態效果」的人就不噴，跟第 2 段首頁路線的 `prefers-reduced-motion` 是同一件事。通知照樣會跳，資訊沒有少。
+
+第 9 課開頭說過：「只有一個地方會自己動（首頁的路線），其他動畫都是回應你的動作」。彩帶只在**你按了儲存、而且成功了**才噴，就是回應你的動作。
+
+### 2. 實作步驟
+
+這一段**只改前端**，共 4 個檔：1 個新檔、3 個修改，加上裝套件。
+
+#### 步驟 53：裝套件
+
+在 `frontend` 資料夾輸入：
+
+```bash
+npm install react-hot-toast@2.6.1 canvas-confetti@1.9.4
+```
+
+```bash
+npm install -D @types/canvas-confetti@1.9.0
+```
+
+- 指定版本號（`@2.6.1`）：跟教材測過的一樣，不會裝到剛出、還沒人用過的新版。
+- `-D`：只有開發時用得到的套件。`@types/canvas-confetti` 是給 TypeScript 看的說明書（`canvas-confetti` 本身是 JavaScript 寫的），程式跑起來用不到。
+- `npm run dev` 不用關。如果之後出現 `Module not found: Can't resolve 'react-hot-toast'`，再 `Ctrl + C` 重開。
+
+#### 步驟 54：`app/providers.tsx` 改三個地方
+
+**① import** 多一行（`import { useState } ...` 的下面）：
+
+```tsx
+import { Toaster } from "react-hot-toast";
+```
+
+**② 註解**改成（多了「和通知」）：
+
+```tsx
+// 把 TanStack Query 的快取（QueryClient）和通知（Toaster）提供給整個網站
+```
+
+**③ `{children}` 的下面**、`<ReactQueryDevtools />` 的上面，多一段：
+
+```tsx
+      {/* 通知：整個網站只要放一個。像車站的電子看板，深藍底白字，出現在畫面下方 */}
+      <Toaster
+        position="bottom-center"
+        toastOptions={{
+          style: {
+            background: "var(--color-ink)",
+            color: "var(--color-board)",
+            borderRadius: "6px",
+            fontWeight: 700,
+          },
+          // 打勾、打叉的小圖示：成功是白色，出錯是紅色
+          success: {
+            iconTheme: { primary: "var(--color-board)", secondary: "var(--color-ink)" },
+          },
+          error: {
+            iconTheme: { primary: "#E5302F", secondary: "var(--color-board)" },
+          },
+        }}
+      />
+```
+
+- `position="bottom-center"`：畫面下方正中間。放在上面的話，深藍的通知會跟深藍的導覽列混在一起。
+- `iconTheme`：`primary` 是小圓圈的顏色，`secondary` 是裡面打勾、打叉的顏色。成功不用綠色：綠色是第 3 天的路線色。
+
+#### 步驟 55：新增 `app/lib/confetti.ts`
+
+```ts
+import confetti from "canvas-confetti";
+
+import { lineColor } from "@/app/lib/lineColors";
+
+// 存檔成功的彩帶：用這一天的路線色，再加上站名藍和白色
+export function celebrateSave(day: number) {
+  confetti({
+    particleCount: 80, // 幾片彩帶
+    spread: 70, // 噴出去的角度有多開
+    origin: { y: 0.7 }, // 從哪裡噴：畫面中間、偏下面
+    colors: [lineColor(day), "#13294B", "#FFFFFF"],
+    disableForReducedMotion: true, // 系統設定了「減少動態效果」的人：不噴
+  });
+}
+```
+
+`origin: { y: 0.7 }`：`x`、`y` 都是 0～1，代表畫面寬、高的幾成。沒寫 `x` 就是正中間（0.5），`y: 0.7` 是從上面往下七成的地方。
+
+#### 步驟 56：編輯頁 `app/trips/[tripId]/page.tsx` 改五個地方
+
+**① import** 多兩行：
+
+`import { useState } from "react";` 的下面：
+
+```tsx
+import toast from "react-hot-toast";
+```
+
+`import { lineColor } ...` 的上面：
+
+```tsx
+import { celebrateSave } from "@/app/lib/confetti";
+```
+
+**② 四個 `useMutation`**：從 `const addItem = useMutation({` 到 `saveDay` 那一個的 `});` 為止，整段換成：
+
+```tsx
+  // 出錯了：跳通知。錯誤訊息如果放在頁面最上面，人在下面操作時看不到
+  function showError(error: Error) {
+    toast.error(error.message);
+  }
+
+  const addItem = useMutation({
+    mutationFn: (destinationId: number) =>
+      addToDay(tripId, activeDay, destinationId),
+    // item：後端回傳的那一站，裡面有排在第幾天
+    onSuccess: (item) => {
+      refresh();
+      // 手機上每日行程在景點池下面，排進去了也看不到，所以通知一下
+      toast.success(`已排到第 ${item.day_index} 天`);
+    },
+    onError: showError,
+  });
+  const removeItem = useMutation({
+    mutationFn: (itemId: number) => removeItineraryItem(tripId, itemId),
+    onSuccess: refresh, // 那一站就在眼前消失，看得到，不用通知
+    onError: showError,
+  });
+  const removePlace = useMutation({
+    mutationFn: (destinationId: number) =>
+      removeTripPlace(tripId, destinationId),
+    onSuccess: refresh, // 資料庫會連帶刪掉排好的那一站（CASCADE），所以每日行程也要重抓
+    onError: showError,
+  });
+  const saveDay = useMutation({
+    mutationFn: (items: ItineraryItem[]) =>
+      saveDayItinerary(tripId, activeDay, items),
+    onSuccess: async () => {
+      // 先等新的資料回來，再丟掉草稿；順序反過來的話，畫面會閃一下舊的順序
+      await queryClient.invalidateQueries({ queryKey: ["itinerary", tripId] });
+      setDraft(null);
+      // id 一樣的通知會互相取代：上一次「儲存失敗」的通知，直接換成「已儲存」
+      toast.success(`第 ${activeDay} 天已儲存`, { id: "save-day" });
+      celebrateSave(activeDay); // 彩帶：這一天的路線色
+    },
+    onError: (error) => toast.error(error.message, { id: "save-day" }),
+  });
+```
+
+- `onSuccess: (item) => ...`：`onSuccess` 會拿到後端回傳的資料。`addToDay` 回傳的是排好的那一站，裡面的 `day_index` 就是第幾天。
+- `addItem` 原本是 `onSuccess: refresh`，現在除了重抓還要跳通知，所以寫成一個函式，裡面先 `refresh()` 再 `toast.success(...)`。
+
+**③ 刪掉 `const error = ...`**：下面這兩行不用了，刪掉：
+
+```tsx
+  const error =
+    addItem.error ?? removeItem.error ?? removePlace.error ?? saveDay.error;
+```
+
+**④ `discardDraft` 裡面**，刪掉這一行（錯誤已經不顯示在畫面上，不用清了）：
+
+```tsx
+    saveDay.reset(); // 上一次儲存失敗的錯誤訊息也一起清掉
+```
+
+**⑤ 刪掉畫面上的紅色錯誤框**：`<ShareBox />` 下面的這一段刪掉：
+
+```tsx
+      {error && (
+        <p className="mb-4 rounded-md border-l-4 border-[#E5302F] bg-board p-3">
+          {error.message}
+        </p>
+      )}
+```
+
+（`tripQuery.isError` 那個「找不到行程」的畫面**不要刪**：那是整頁都打不開，不是做某件事失敗。）
+
+#### 步驟 57：首頁 `app/page.tsx` 改三個地方
+
+**① import** 多一行（`import { useEffect, useState } from "react";` 的下面）：
+
+```tsx
+import toast from "react-hot-toast";
+```
+
+**② `const addPlace = useMutation({ ... })`** 在 `onSuccess` 的下面多兩行：
+
+```tsx
+    // 出錯了：跳通知。卡片可能在很下面，標題列旁的錯誤訊息看不到
+    onError: (error) => toast.error(error.message),
+```
+
+**③ 刪掉** `{addPlace.isError && ( ... )}` 那一段（結果標題列下面的紅色錯誤框）：
+
+```tsx
+          {addPlace.isError && (
+            <p className="mb-4 rounded-md border-l-4 border-[#E5302F] bg-board p-3 text-sm">
+              {addPlace.error.message}
+            </p>
+          )}
+```
+
+（上面「搜尋失敗」「AI 找景點失敗了」兩個紅色框**不要刪**：搜尋失敗時頁面上沒有別的東西，錯誤就在眼前。）
+
+#### 步驟 58：測試
+
+確認前後端都在跑，打開一個有排景點的行程。
+
+**① 看得到的不跳、看不到的才跳**
+
+1. 景點池按「排到第 N 天」→ 下方跳出「已排到第 N 天」，幾秒後消失。
+2. 刪掉一站（✕）→ **不跳**通知。
+
+**② 儲存**
+
+1. 改一站的時間，故意讓抵達比離開晚，按「儲存」→ 紅色叉叉的通知，沒有彩帶。
+2. 馬上改回來再按「儲存」→ 剛才那則紅色的**直接變成**「第 N 天已儲存」，同時噴出這一天路線色的彩帶。
+3. 換到第 2 天，改一個時間再存 → 彩帶是藍色的。
+
+**③ 減少動態效果**
+
+`Cmd + Option + I` → `Cmd + Shift + P` → 打 `reduced` → 選 **Emulate CSS prefers-reduced-motion: reduce** → 改時間、儲存 → 有通知，沒有彩帶。測完記得選 **Do not emulate** 改回來。
+
+**④ 首頁**
+
+首頁的「加入＋」一般不會出錯，看不到錯誤通知是正常的。想看的話：先停掉 uvicorn（`Ctrl + C`），再按「加入＋」→ 跳出紅色通知（例如「後端回應 500」）。測完記得把 uvicorn 開回來。
+
+### 3. 這一段結束後的資料夾
+
+```
+frontend/
+├── package.json             ← 改：多了 react-hot-toast、canvas-confetti、@types/canvas-confetti
+└── app/
+    ├── lib/
+    │   └── confetti.ts      ← 新增：存檔彩帶（路線色）
+    ├── page.tsx             ← 改：加入景點出錯 → 通知
+    ├── providers.tsx        ← 改：<Toaster />
+    └── trips/[tripId]/page.tsx ← 改：排進去、儲存、出錯 → 通知；儲存成功 → 彩帶
+```
+
+### 4. 跟原專案對照
+
+| 項目 | 原專案 | 我們 |
+|---|---|---|
+| 什麼時候跳通知 | 幾乎每個動作都跳 | 看得到的不跳；看不到的、出錯的才跳 |
+| 通知長相 | 深灰底白字，在上方 | 站名藍底白字，在下方（不跟導覽列混在一起） |
+| 彩帶 | 彩虹色，搜尋頁和按鈕上都有 | 只在「儲存成功」噴，用這一天的路線色；減少動態效果的人不噴 |
+| 彩帶怎麼載入 | 用 `import("canvas-confetti")` 等用到才載入 | 一般的 `import`（套件很小，而且只有編輯頁用） |
+| 錯誤訊息 | 有的跳通知、有的寫在畫面上 | 「做某件事」失敗一律跳通知；「整頁打不開」才寫在畫面上 |
+
+### 5. 常見踩雷
+
+| 症狀 | 原因 | 解法 |
+|---|---|---|
+| 什麼通知都沒有 | `providers.tsx` 沒放 `<Toaster />`，`toast()` 呼叫了卻沒地方顯示 | 步驟 54 ③ |
+| `Module not found: Can't resolve 'react-hot-toast'` | 套件沒裝到 `frontend` 資料夾，或 `npm run dev` 還沒發現新套件 | 在 `frontend` 資料夾再裝一次；`Ctrl + C` 重開 |
+| `Could not find a declaration file for module 'canvas-confetti'` | 少裝 `@types/canvas-confetti` | 步驟 53 第二行 |
+| `Cannot find name 'error'` | 刪了 `const error = ...`，畫面上的 `{error && ...}` 還在 | 步驟 56 ⑤ |
+| 儲存失敗和「已儲存」兩則疊在一起 | 少了 `{ id: "save-day" }` | 步驟 56 ②：兩個地方都要加 |
+| 通知的圓圈是綠色 | `iconTheme` 沒寫，用了 react-hot-toast 預設的綠色 | 步驟 54 ③ |
+
+### 📌 這一段的 3 個重點
+
+1. **看得到的不用通知，看不到的、出錯的一定通知**。通知太多，使用者就不看了。
+2. **`<Toaster />` 放在最外層一次**，各頁用 `toast.success()`、`toast.error()`；同一個 `id` 的通知會互相取代。
+3. **彩帶只回應你的動作**：儲存成功才噴，用這一天的路線色，「減少動態效果」的人不噴。
+
+### 6. 小測驗
+
+（提示：每題都可以用「如果不這樣做，會發生什麼壞事？」來想。）
+
+1. 為什麼「刪掉一站」不跳通知，「排到第 N 天」卻要跳？
+2. `<Toaster />` 為什麼放在 `providers.tsx`，不放在編輯頁？
+3. 儲存的兩則通知為什麼都要加 `{ id: "save-day" }`？
+4. 編輯頁上方的紅色錯誤框為什麼拿掉了？「找不到行程」的那個為什麼沒拿掉？
+
+<details>
+<summary>點開看解答</summary>
+
+1. 刪掉一站，那一站就在你按的地方消失，結果就在眼前。排到第 N 天，按鈕在左邊的景點池，結果出現在右邊的每日行程；手機上每日行程在景點池下面，根本看不到。看得到的再跳通知是多餘的，通知一多，重要的反而沒人看。
+2. 首頁也要用（加入景點出錯）。放在編輯頁的話，首頁呼叫 `toast.error()` 不會出現任何東西。放在最外層的 `providers.tsx`，每一頁都共用同一個，跟 `QueryClientProvider` 一樣。
+3. 儲存失敗後馬上改好再存，沒有 `id` 的話，「離開時間比抵達時間早」還沒消失，「已儲存」又跳出來，兩則疊在一起很矛盾。同一個 `id` 的話，新的直接換掉舊的。連按兩次都失敗也只會有一則。
+4. 那個框在頁面最上面，你在下面的每日行程按儲存失敗了，錯誤出現在你看不到的地方。改成通知，不管捲到哪都看得到。「找不到行程」是整頁都打不開，畫面上只有那一句，本來就在眼前，不用改。
+
+</details>
+
+#### 你的實作紀錄（2026-11-25）
+
+- 三個套件都裝好了，版本跟教材一樣：`react-hot-toast` 2.6.1、`canvas-confetti` 1.9.4、`@types/canvas-confetti` 1.9.0。
+- 4 個檔都正確：`confetti.ts` 跟教材一模一樣；`providers.tsx` 只差編輯器自動換行和一個空行；編輯頁、首頁各少一個空行。型別檢查、lint 都通過。
+- 把你的檔案複製到 scratch，接上 `pretest14` 看：「排到第 1 天」跳通知、刪掉一站不跳、儲存失敗紅色通知沒彩帶、改好再存「已儲存」直接取代紅色那則並噴紅色彩帶、減少動態效果時不噴、手機寬度不會左右捲，沒有錯誤。
+
+---
+
+## 第 5 段下：進場、離場動畫
+
+5 上做了「通知」和「彩帶」，這一段讓畫面上的東西**出現、消失時有動畫**，不會一下子跳掉：
+
+| 哪裡 | 什麼時候動 | 怎麼動 |
+|---|---|---|
+| 景點池的每一列 | 移除一個景點；用 Google 搜尋加進來 | 縮回去／長出來 |
+| 「有變更還沒儲存」看板 | 開始改東西；儲存、取消 | 長出來／收起來 |
+| 時間選單 | 打開、關起來 | 淡入、往上浮 8px／反過來 |
+
+### 開始前的測試結果（2026-11-25）
+
+一樣在 scratch 用 `pretest14` 測，**你的資料一筆都沒動**。
+
+- **剛打開編輯頁**：景點池每一列一開始就是完整的高度，**沒有**一列一列長出來。動畫只回應你的動作。
+- **移除「九份老街」**：那一列的高度 73 → 50 → 34 → 15 → 6px，然後才從畫面上拿掉，大約 0.2 秒。
+- **用 Google 搜尋框把「九份老街」加回來**：那一列從 2px 長到 72px。
+- **改一個交通方式**：深藍看板從 3px 長到 80px；按「取消」→ 縮回 5px 再拿掉。
+- **時間選單**：打開時透明度 0 → 1、位置從下面 8px 浮到 0；按 `Esc` 關掉時反過來，播完才拿掉。
+- **開「減少動態效果」**：時間選單只剩淡入，沒有位移。
+- 型別檢查、lint 都通過，主控台沒有錯誤。
+
+### 1. 學到的觀念
+
+#### 為什麼 React 自己做不到「消失的動畫」
+
+```tsx
+{open && <div>選單</div>}
+```
+
+`open` 一變成 `false`，React 就**馬上**把 `<div>` 從畫面上拿掉。CSS 的 `transition` 要元素還在才能動，元素已經不在了，什麼動畫都來不及播。
+
+`motion` 的 `<AnimatePresence>` 解決這件事：裡面的東西要被拿掉時，它先攔下來，播完 `exit` 的動畫，**再**真的拿掉。
+
+```tsx
+<AnimatePresence>
+  {open && (
+    <motion.div
+      initial={{ opacity: 0, y: 8 }} // 出現前：透明、在下面 8px
+      animate={{ opacity: 1, y: 0 }} // 出現後：看得到、在原位
+      exit={{ opacity: 0, y: 8 }} // 拿掉前：變回透明、往下 8px
+    >
+      選單
+    </motion.div>
+  )}
+</AnimatePresence>
+```
+
+- `motion.div`、`motion.li`：會動的 `<div>`、`<li>`，其他用法跟原本一樣，`className`、`role` 都照寫。
+- `initial`：剛出現時的樣子。`animate`：要動到的樣子。`exit`：被拿掉之前要動到的樣子。
+- 清單（景點池）裡每一個 `motion.li` 都要有 `key`：`AnimatePresence` 靠 `key` 知道「誰不見了」，才知道要對哪一列播 `exit`。
+
+#### `initial={false}`：剛打開頁面時不要播
+
+```tsx
+<AnimatePresence initial={false}>
+```
+
+沒寫的話，剛打開編輯頁時，景點池 8 列會一起從 0 長出來。第 9 課開頭說過：「只有首頁的路線會自己動，其他動畫都是回應你的動作」。打開頁面不算你對景點池做了什麼，所以第一次不播；之後加入、移除才動。
+
+#### 高度從 0 長到 `"auto"`
+
+```tsx
+initial={{ height: 0, opacity: 0 }}
+animate={{ height: "auto", opacity: 1 }}
+```
+
+CSS 沒辦法從 `height: 0` 動到 `height: auto`（瀏覽器不知道中間要怎麼算）。`motion` 會先量好這一列真正的高度，再一格一格動過去。
+
+兩個要配合的地方：
+
+- `overflow-hidden`：高度還很小的時候，裡面的東西不要露出來。
+- **留白放在裡面一層**：`py-3`（上下留白）原本在 `<li>` 上，現在搬到裡面的 `<div>`。留白如果在外層，高度縮成 0 之後還剩 24px 的留白，最後會「跳」一下才消失。草稿看板的 `mb-5` 也是同樣的原因，搬到裡面一層。
+
+#### 每日行程的車站為什麼不做
+
+車站可以拖拉，拖拉的時候 dnd-kit 一直在改那一站的 `transform`（往上、往下移）。`motion` 做動畫也是改 `transform`。兩個套件同時改同一個東西，會互相蓋掉，拖拉時就會亂跳。
+
+要做也不是不行，但要多包一層、小心分工，這一段先不做。**兩個套件搶同一個屬性**是很常見的問題，遇到動畫怪怪的時候，可以先想想是不是這個原因。
+
+#### `MotionConfig`：動畫的總開關
+
+```tsx
+<MotionConfig reducedMotion="user">{children}</MotionConfig>
+```
+
+放在最外層的 `providers.tsx`，整個網站的 `motion` 動畫都聽它的。`reducedMotion="user"` 的意思是：照使用者系統的「減少動態效果」設定，開了的話，**位移**（`y`、縮放）就不做，只留淡入淡出、高度變化。
+
+到這裡，「減少動態效果」已經在三個地方照顧到了：
+
+| 哪裡 | 怎麼做 |
+|---|---|
+| 首頁的路線（第 2 段） | CSS 的 `@media (prefers-reduced-motion: reduce)` |
+| 存檔彩帶（第 5 段上） | `canvas-confetti` 的 `disableForReducedMotion: true` |
+| 進場、離場動畫（這一段） | `motion` 的 `MotionConfig reducedMotion="user"` |
+
+### 2. 實作步驟
+
+這一段**只改前端**，共 3 個檔，加上裝一個套件。
+
+#### 步驟 59：裝 `motion`
+
+在 `frontend` 資料夾輸入：
+
+```bash
+npm install motion@14.12.0
+```
+
+- `motion` 就是以前的 `framer-motion`，改了名字。原專案裝的是 `framer-motion`，用法幾乎一樣。
+- 為什麼不用最新版？`motion` 差不多每兩三天出一版，最新的 14.14.0 才出來 12 天。我們用出來兩週以上的 14.12.0：有問題的話，通常一兩週內就會被發現。
+
+#### 步驟 60：`app/providers.tsx` 改兩個地方
+
+**① import** 多一行（`import { useState } ...` 的上面）：
+
+```tsx
+import { MotionConfig } from "motion/react";
+```
+
+**② `{children}`** 那一行換成：
+
+```tsx
+      {/* 動畫的總開關：系統設定了「減少動態效果」的人，就不做位移的動畫 */}
+      <MotionConfig reducedMotion="user">{children}</MotionConfig>
+```
+
+`<Toaster />` 和 `<ReactQueryDevtools />` 不用包進去：它們不是用 `motion` 做動畫。
+
+#### 步驟 61：`app/components/TimePopover.tsx` 改兩個地方
+
+**① import** 多一行（`import { useEffect, useRef, useState } ...` 的上面）：
+
+```tsx
+import { AnimatePresence, motion } from "motion/react";
+```
+
+**② 最後的 `return (...)`** 整段換掉：
+
+```tsx
+  return (
+    <div ref={boxRef} className="sm:relative">
+      <button
+        ref={buttonRef}
+        type="button"
+        onClick={() => setOpen(!open)}
+        aria-label={`${label}時間`}
+        aria-expanded={open}
+        aria-haspopup="dialog"
+        className="rounded-md border border-rule bg-board px-2 py-0.5 font-num font-bold hover:border-ink"
+      >
+        {/* 只顯示「時:分」；還沒填就顯示 --:-- */}
+        {value ? value.slice(0, 5) : <span className="text-ink-2">--:--</span>}
+      </button>
+
+      {/* AnimatePresence：選單被拿掉（關起來）時，先播完 exit 的動畫再拿掉 */}
+      <AnimatePresence>
+        {open && (
+          <motion.div
+            role="dialog"
+            aria-label={`選擇${label}時間`}
+            // 打開：從下面 8px、透明，浮上來；關起來：反過來
+            initial={{ opacity: 0, y: 8 }}
+            animate={{ opacity: 1, y: 0 }}
+            exit={{ opacity: 0, y: 8 }}
+            transition={{ duration: 0.15 }}
+            // 手機：從畫面最下面滑出來，整個寬度（不會超出螢幕）
+            // 電腦（sm 以上）：掛在按鈕下面，寬 16rem
+            className="fixed inset-x-0 bottom-0 z-30 rounded-t-md border border-rule bg-board p-4 shadow-lg sm:absolute sm:inset-x-auto sm:bottom-auto sm:top-full sm:left-0 sm:mt-1 sm:w-64 sm:rounded-md sm:p-3"
+          >
+            <div className="mb-2 flex items-center justify-between">
+              <p className="text-sm font-bold">{label}時間</p>
+              <button
+                type="button"
+                onClick={() => {
+                  onChange(null);
+                  setOpen(false);
+                }}
+                className="text-sm text-ink-2 hover:text-[#E5302F]"
+              >
+                清除
+              </button>
+            </div>
+
+            <p className="mb-1 text-xs text-ink-2">時</p>
+            <div className="grid grid-cols-6 gap-1">
+              {HOURS.map((h) => (
+                <button
+                  key={h}
+                  type="button"
+                  onClick={() => pickHour(h)}
+                  aria-pressed={h === hour}
+                  className={`rounded py-1 font-num text-sm font-bold ${
+                    h === hour ? "bg-ink text-white" : "hover:bg-platform"
+                  }`}
+                >
+                  {h}
+                </button>
+              ))}
+            </div>
+
+            <p className="mt-3 mb-1 text-xs text-ink-2">分</p>
+            <div className="grid grid-cols-6 gap-1">
+              {MINUTES.map((m) => (
+                <button
+                  key={m}
+                  type="button"
+                  onClick={() => pickMinute(m)}
+                  aria-pressed={m === minute}
+                  className={`rounded py-1 font-num text-sm font-bold ${
+                    m === minute ? "bg-ink text-white" : "hover:bg-platform"
+                  }`}
+                >
+                  {m}
+                </button>
+              ))}
+            </div>
+          </motion.div>
+        )}
+      </AnimatePresence>
+    </div>
+  );
+```
+
+跟原本比：
+
+- `{open && ( <div ...> )}` 外面多包一層 `<AnimatePresence>`。
+- `<div role="dialog" ...>` 換成 `<motion.div ...>`，多了 `initial`、`animate`、`exit`、`transition` 四行。
+- 裡面的「時」「分」格子都沒變，只是因為多包了一層，每一行都往右縮排了。
+
+#### 步驟 62：編輯頁 `app/trips/[tripId]/page.tsx` 改三個地方
+
+**① import** 多一行（`import { useState } from "react";` 的上面）：
+
+```tsx
+import { AnimatePresence, motion } from "motion/react";
+```
+
+**② 景點池的清單**：從 `{/* 一列一個景點，中間用細線隔開，像站名表 */}` 到下面的 `</ul>`，整段換成：
+
+```tsx
+          {/* 一列一個景點，中間用細線隔開，像站名表 */}
+          <ul>
+            {/* initial={false}：剛打開頁面時不播，只有加入、移除景點時才動 */}
+            <AnimatePresence initial={false}>
+              {placesQuery.data?.map((place) => {
+                const day = scheduledDay.get(place.id); // 排在第幾天；還沒排是 undefined
+                return (
+                  <motion.li
+                    key={place.id}
+                    // 加進來：從 0 高度長出來；移除：縮回 0 高度、變透明，再拿掉
+                    initial={{ height: 0, opacity: 0 }}
+                    animate={{ height: "auto", opacity: 1 }}
+                    exit={{ height: 0, opacity: 0 }}
+                    transition={{ duration: 0.2 }}
+                    className="overflow-hidden border-b border-rule last:border-b-0"
+                  >
+                    {/* 上下的留白放在裡面這一層：高度縮成 0 時，留白也一起縮掉 */}
+                    <div className="flex items-center gap-3 py-3">
+                      <PlaceThumb
+                        destinationId={place.id}
+                        name={place.place_name}
+                      />
+                      <div className="min-w-0 flex-1">
+                        <p className="leading-snug font-bold">
+                          {place.place_name}
+                        </p>
+                        <p className="text-xs text-ink-2">{place.city_name}</p>
+                      </div>
+                      {day ? (
+                        // 已經排了：顯示那一天的路線標誌
+                        <span title={`排在第 ${day} 天`}>
+                          <DayBadge day={day} />
+                        </span>
+                      ) : (
+                        <button
+                          type="button"
+                          onClick={() => addItem.mutate(place.id)}
+                          disabled={dirty || addItem.isPending}
+                          className="shrink-0 rounded-full border-2 border-ink px-3 py-0.5 text-xs font-bold hover:bg-ink hover:text-white disabled:opacity-30 disabled:hover:bg-transparent disabled:hover:text-ink"
+                        >
+                          排到第 {activeDay} 天
+                        </button>
+                      )}
+                      <button
+                        type="button"
+                        onClick={() =>
+                          handleRemovePlace(place.id, place.place_name)
+                        }
+                        disabled={dirty}
+                        title="從景點池移除"
+                        className="px-1 text-ink-2 hover:text-[#E5302F] disabled:opacity-30 disabled:hover:text-ink-2"
+                      >
+                        ✕
+                      </button>
+                    </div>
+                  </motion.li>
+                );
+              })}
+            </AnimatePresence>
+          </ul>
+```
+
+跟原本比：
+
+- `{placesQuery.data?.map(...)}` 外面多包一層 `<AnimatePresence initial={false}>`。
+- `<li>` 換成 `<motion.li>`，`className` 只留 `overflow-hidden border-b border-rule last:border-b-0`。
+- 原本 `<li>` 上的 `flex items-center gap-3 py-3`，搬到裡面新的一層 `<div>`。
+- 照片、名字、路線標誌、按鈕、✕ 都沒變。
+
+**③ 草稿看板**：從 `{/* 有草稿才出現：像車站的電子看板，深藍底白字 */}` 到那一段的 `)}` 為止（下面是 `{itineraryQuery.isPending && (`），整段換成：
+
+```tsx
+          {/* 有草稿才出現：像車站的電子看板，深藍底白字。出現時往下長出來，存好或取消時收起來 */}
+          <AnimatePresence>
+            {dirty && (
+              <motion.div
+                initial={{ height: 0, opacity: 0 }}
+                animate={{ height: "auto", opacity: 1 }}
+                exit={{ height: 0, opacity: 0 }}
+                transition={{ duration: 0.2 }}
+                className="overflow-hidden"
+              >
+                <div className="mb-5 flex flex-wrap items-center gap-3 rounded-md bg-ink p-3 text-sm text-white">
+                  <div className="flex-1">
+                    <p className="font-bold">第 {activeDay} 天有變更還沒儲存</p>
+                    <p className="text-xs text-white/70">
+                      儲存或取消之後，才能新增、刪除景點
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={discardDraft}
+                    disabled={saveDay.isPending}
+                    className="rounded-full border border-white/60 px-3 py-1 font-bold hover:bg-white hover:text-ink disabled:opacity-50"
+                  >
+                    取消
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => saveDay.mutate(dayItems)}
+                    disabled={saveDay.isPending}
+                    className="rounded-full bg-white px-4 py-1 font-bold text-ink hover:bg-white/85 disabled:opacity-50"
+                  >
+                    {saveDay.isPending ? "儲存中…" : "儲存"}
+                  </button>
+                </div>
+              </motion.div>
+            )}
+          </AnimatePresence>
+```
+
+跟原本比：外面多包 `<AnimatePresence>` 和一層 `<motion.div className="overflow-hidden">`，原本的深藍看板（`mb-5 flex ...`）整個放在裡面，內容沒變。
+
+#### 步驟 63：測試
+
+確認前後端都在跑，打開一個行程的編輯頁。
+
+**① 剛打開不動**
+
+重新整理編輯頁 → 景點池直接是完整的樣子，沒有一列一列長出來。
+
+**② 景點池**
+
+1. 按某一個景點的 ✕ → 那一列縮起來再消失，下面的往上補。（已經排進行程的會先問你確不確定。）
+2. 在景點池的搜尋框找回那個景點、點它 → 那一列從 0 長出來。
+
+**③ 草稿看板**
+
+1. 改一個交通方式 → 深藍看板從上面長出來，下面的路線被往下推。
+2. 按「取消」→ 看板收起來。
+3. 再改一次、按「儲存」→ 看板收起來，同時跳出「已儲存」和彩帶（5 上做的）。
+
+**④ 時間選單**
+
+打開 → 淡入、往上浮一點；按 `Esc` 或點外面 → 淡出。
+
+**⑤ 減少動態效果**
+
+`Cmd + Shift + P` → `reduced` → **Emulate CSS prefers-reduced-motion: reduce** → 打開時間選單 → 只有淡入，沒有往上浮。測完選 **Do not emulate** 改回來。
+
+### 3. 這一段結束後的資料夾
+
+```
+frontend/
+├── package.json               ← 改：多了 motion
+└── app/
+    ├── components/
+    │   └── TimePopover.tsx    ← 改：打開、關起來有動畫
+    ├── providers.tsx          ← 改：<MotionConfig reducedMotion="user">
+    └── trips/[tripId]/page.tsx ← 改：景點池、草稿看板有進場離場動畫
+```
+
+### 4. 跟原專案對照
+
+| 項目 | 原專案 | 我們 |
+|---|---|---|
+| 套件 | `framer-motion` | `motion`（同一個，改名了） |
+| 什麼時候動 | 很多地方一打開頁面就動（例如搜尋結果卡片一張一張浮上來，每張多等 0.5 秒） | 只在你加入、移除、打開、關起來的時候動；剛打開頁面不動（`initial={false}`） |
+| 減少動態效果 | 沒有處理 | `MotionConfig reducedMotion="user"` |
+| 可以拖拉的清單 | — | 不做動畫，避免跟 dnd-kit 搶 `transform` |
+
+### 5. 常見踩雷
+
+| 症狀 | 原因 | 解法 |
+|---|---|---|
+| `Module not found: Can't resolve 'motion/react'` | 沒裝 `motion`，或裝成 `framer-motion` | 步驟 59；import 要寫 `"motion/react"` |
+| 消失的時候沒有動畫，一下子就不見了 | 少了 `<AnimatePresence>`，或 `{open && ...}` 寫在 `AnimatePresence` 外面 | `AnimatePresence` 要包在 `{open && (...)}` 的**外面** |
+| 景點池只有加入有動畫，移除沒有 | `motion.li` 少了 `key`，或 `key` 用了 `index` | `key={place.id}`：AnimatePresence 靠 `key` 認出誰不見了 |
+| 剛打開頁面，景點池一列一列長出來 | 少了 `initial={false}` | `<AnimatePresence initial={false}>` |
+| 縮到最後「跳」一下才消失 | `py-3` 還留在 `motion.li` 上，沒搬到裡面的 `<div>` | 對照步驟 62 ② |
+| 縮起來的時候，裡面的字露出來疊在下一列上 | `motion.li` 少了 `overflow-hidden` | 對照步驟 62 ② |
+
+### 📌 這一段的 3 個重點
+
+1. **消失的動畫要靠 `AnimatePresence`**：它先攔下要被拿掉的東西，播完 `exit` 再拿掉；清單裡每一個都要有 `key`。
+2. **只回應動作**：`initial={false}` 讓剛打開頁面時不播；`MotionConfig reducedMotion="user"` 照顧「減少動態效果」的人。
+3. **兩個套件不要搶同一個屬性**：可以拖拉的車站不做動畫，因為 dnd-kit 和 `motion` 都要改 `transform`。
+
+### 6. 小測驗
+
+（提示：每題都可以用「如果不這樣做，會發生什麼壞事？」來想。）
+
+1. `{open && <div>...</div>}` 為什麼沒辦法做「關起來的動畫」？
+2. 景點池的 `<AnimatePresence>` 為什麼要加 `initial={false}`？
+3. `py-3` 為什麼要從 `motion.li` 搬到裡面的 `<div>`？
+4. 每日行程的車站為什麼這一段不做進場、離場動畫？
+
+<details>
+<summary>點開看解答</summary>
+
+1. `open` 一變成 `false`，React 馬上把 `<div>` 從畫面拿掉。動畫要東西還在才能播，已經不在了就來不及。`AnimatePresence` 會先攔下來，播完 `exit` 的動畫才真的拿掉。
+2. 沒加的話，剛打開編輯頁，景點池每一列都會從 0 長出來。這不是回應你的動作，只是在等畫面動完，看久了會覺得慢、很煩。加了以後，只有你加入、移除景點時才動。
+3. `motion` 是把 `motion.li` 的**高度**從真正的高度縮到 0。如果 `py-3` 在 `motion.li` 上，高度變 0 時上下還各有 12px 的留白撐著，最後一刻才突然消失，看起來會「跳」一下。放在裡面那層，留白也在被縮的範圍裡，會一起縮掉。
+4. 車站可以拖拉，dnd-kit 拖拉時一直在改那一站的 `transform`；`motion` 做動畫也要改 `transform`。兩個同時改，會互相蓋掉，拖的時候就會亂跳。要做的話得多包一層、分好誰管什麼，這一段先不做。
+
+</details>
+
+#### 你的實作紀錄（2026-11-25）
+
+- `motion` 裝好了，版本 14.12.0。
+- 3 個檔都正確：`providers.tsx`、編輯頁跟教材一模一樣；`TimePopover.tsx` 只少了 `"use client";` 下面的空行。型別檢查、lint 都通過。
+- 把你的檔案複製到 scratch，接上 `pretest14` 看：
+  - 剛打開編輯頁，景點池沒有長出來的動畫。
+  - 移除「九份老街」72 → 46 → 13 → 4px 再消失；用 Google 搜尋加回來 0 → 72px。
+  - 草稿看板出現 3 → 80px、取消後收回去。
+  - 時間選單打開、關掉都有淡入淡出和 8px 的位移；開「減少動態效果」只剩淡入。
+  - 5 上的通知、彩帶也還正常。沒有錯誤。

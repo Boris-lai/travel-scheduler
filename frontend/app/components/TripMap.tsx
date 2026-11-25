@@ -9,6 +9,7 @@ import {
 } from "@vis.gl/react-google-maps";
 import { useEffect, useRef } from "react";
 
+import { lineColor } from "@/app/lib/lineColors";
 import type { ItineraryItem } from "@/app/lib/types";
 
 // 瀏覽器用的金鑰，放在 frontend/.env.local。NEXT_PUBLIC_ 開頭的才會送到瀏覽器
@@ -51,6 +52,7 @@ export default function TripMap({ day, items }: Props) {
     });
   });
   const path = stops.map((stop) => stop.position); // 照順序的座標，拿來連線、縮放
+  const color = lineColor(day); // 圖釘和線都用這一天的路線色
 
   return (
     <APIProvider apiKey={API_KEY}>
@@ -69,14 +71,14 @@ export default function TripMap({ day, items }: Props) {
             title={stop.name}
           >
             <Pin
-              background="#2563eb"
-              borderColor="#1e40af"
+              background={color}
+              borderColor="#13294B"
               glyphColor="#ffffff"
               glyph={String(stop.number)}
             />
           </AdvancedMarker>
         ))}
-        <RouteLine path={path} />
+        <RouteLine path={path} color={color} />
         <FitToStops day={day} path={path} />
       </GoogleMap>
     </APIProvider>
@@ -84,7 +86,7 @@ export default function TripMap({ day, items }: Props) {
 }
 
 // 照順序把每一站連起來。Google 的線不是 React 元件，所以在 useEffect 裡自己畫、自己擦
-function RouteLine({ path }: { path: LatLng[] }) {
+function RouteLine({ path, color }: { path: LatLng[]; color: string }) {
   const map = useMap(); // 外面那張地圖；還沒載入好的時候是 null
 
   useEffect(() => {
@@ -92,12 +94,12 @@ function RouteLine({ path }: { path: LatLng[] }) {
     const line = new google.maps.Polyline({
       map,
       path,
-      strokeColor: "#2563eb",
-      strokeOpacity: 0.7,
-      strokeWeight: 4,
+      strokeColor: color,
+      strokeOpacity: 0.9,
+      strokeWeight: 5,
     });
     return () => line.setMap(null); // 下次重畫之前、或離開頁面時，先把舊的線擦掉
-  }, [map, path]);
+  }, [map, path, color]);
 
   return null; // 線畫在地圖上，這個元件本身不用畫任何 HTML
 }

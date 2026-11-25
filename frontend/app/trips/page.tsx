@@ -4,7 +4,7 @@ import { useMutation, useQueryClient } from "@tanstack/react-query";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useState } from "react";
-
+import TripMeta from "../components/TripMeta";
 import { addAnonTrip, removeAnonTrip } from "@/app/lib/anonTrips";
 import { createTrip, deleteTrip } from "@/app/lib/api";
 import { useMe } from "@/app/lib/useMe";
@@ -59,14 +59,14 @@ export default function TripsPage() {
   }
 
   return (
-    <main className="mx-auto max-w-5xl p-6">
-      <h1 className="mb-6 text-3xl font-bold">我的行程</h1>
+    <main className="mx-auto max-w-5xl px-4 py-8 sm:px-6">
+      <h1 className="text-3xl font-black sm:text-4xl">我的行程</h1>
 
       {/* me === null：確定沒登入（還在問的時候是 undefined，不顯示） */}
       {me === null && (
-        <p className="mb-6 rounded-lg bg-amber-50 p-3 text-sm text-amber-800">
+        <p className="mt-4 rounded-md border-l-4 border-ink bg-board p-3 text-sm">
           你還沒
-          <Link href="/login" className="font-semibold underline">
+          <Link href="/login" className="font-bold underline">
             登入
           </Link>
           ：行程的鑰匙只存在這台電腦的瀏覽器裡，換電腦或清除瀏覽器資料就打不開了。登入之後，會自動存到你的帳號。
@@ -75,19 +75,19 @@ export default function TripsPage() {
 
       <form
         onSubmit={handleSubmit}
-        className="mb-8 flex flex-wrap items-end gap-3 rounded-xl bg-white p-5 shadow"
+        className="mt-6 mb-8 flex flex-wrap items-end gap-3 rounded-md border border-rule bg-board p-5"
       >
-        <label className="flex min-w-48 flex-1 flex-col gap-1 text-sm">
+        <label className="flex min-w-48 flex-1 flex-col gap-1 text-sm font-bold">
           行程名稱
           <input
             value={title}
             onChange={(e) => setTitle(e.target.value)}
             required
             placeholder="例如：京都三日遊"
-            className="rounded-lg border border-gray-300 px-3 py-2"
+            className="field font-normal"
           />
         </label>
-        <label className="flex w-24 flex-col gap-1 text-sm">
+        <label className="flex w-24 flex-col gap-1 text-sm font-bold">
           天數
           <input
             type="number"
@@ -95,60 +95,60 @@ export default function TripsPage() {
             max={60}
             value={days}
             onChange={(e) => setDays(Number(e.target.value))}
-            className="rounded-lg border border-gray-300 px-3 py-2"
+            className="field font-num font-normal"
           />
         </label>
-        <label className="flex flex-col gap-1 text-sm">
+        <label className="flex flex-col gap-1 text-sm font-bold">
           出發日（可以不填）
           <input
             type="date"
             value={startDate}
             onChange={(e) => setStartDate(e.target.value)}
-            className="rounded-lg border border-gray-300 px-3 py-2"
+            className="field font-num font-normal"
           />
         </label>
         <button
           type="submit"
           disabled={create.isPending}
-          className="rounded-lg bg-blue-600 px-6 py-2 font-semibold text-white hover:bg-blue-700 disabled:bg-gray-400"
+          className="rounded-md bg-ink px-6 py-2.5 font-bold text-white hover:bg-ink/85 disabled:opacity-50"
         >
           {create.isPending ? "建立中…" : "建立行程"}
         </button>
         {create.isError && (
-          <p className="w-full text-sm text-red-600">
+          <p className="w-full text-sm text-[#E5302F]">
             建立失敗：{create.error.message}
           </p>
         )}
       </form>
 
-      {isPending && <p className="text-gray-500">載入中…</p>}
+      {isPending && <p className="text-ink-2">載入中…</p>}
       {isError && (
-        <p className="text-red-600">
+        <p className="rounded-md border-l-4 border-[#E5302F] bg-board p-3">
           讀取行程失敗：請確認後端（uvicorn）有在跑
         </p>
       )}
       {trips?.length === 0 && (
-        <p className="text-gray-500">還沒有行程，先建立一個吧！</p>
+        <p className="text-ink-2">還沒有行程，先建立一個吧！</p>
       )}
 
       <ul className="grid gap-4 sm:grid-cols-2">
         {trips?.map((trip) => (
           <li
             key={trip.id}
-            className="flex items-center justify-between gap-3 rounded-xl bg-white p-5 shadow"
+            className="flex items-center justify-between gap-3 rounded-md border border-rule bg-board p-5"
           >
-            <Link href={`/trips/${trip.id}`} className="flex-1">
-              <h2 className="text-xl font-bold hover:text-blue-600">
+            <Link href={`/trips/${trip.id}`} className="group min-w-0 flex-1">
+              <h2 className="text-xl font-black group-hover:underline">
                 {trip.title}
               </h2>
-              <p className="text-sm text-gray-500">
-                {trip.days} 天{trip.start_date && `・${trip.start_date} 出發`}
-              </p>
+              <div className="mt-1 text-sm">
+                <TripMeta days={trip.days} startDate={trip.start_date} />
+              </div>
             </Link>
             <button
               type="button"
               onClick={() => handleDelete(trip.id, trip.title)}
-              className="rounded-lg px-3 py-1 text-sm text-red-600 hover:bg-red-50"
+              className="px-2 text-sm text-ink-2 hover:text-[#E5302F]"
             >
               刪除
             </button>
