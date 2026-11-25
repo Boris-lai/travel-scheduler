@@ -3,13 +3,8 @@
 import { useQuery } from "@tanstack/react-query";
 
 import { estimateLeg } from "@/app/lib/api";
+import { MODE_LABELS } from "@/app/lib/travelModes";
 import type { ItineraryItem, TravelMode } from "@/app/lib/types";
-
-const MODE_LABELS: Record<TravelMode, string> = {
-  WALK: "走路",
-  DRIVE: "開車",
-  TRANSIT: "大眾運輸",
-};
 
 // 75 → 「1 小時 15 分」
 function formatMinutes(minutes: number) {
@@ -52,29 +47,30 @@ export default function LegInfo({ from, to, onModeChange }: Props) {
   });
 
   return (
-    <div className="mt-2 flex flex-wrap items-center gap-2 text-xs text-gray-500">
-      <span>↓ 到下一站</span>
+    <div className="mt-3 flex flex-wrap items-center gap-x-3 gap-y-1 text-sm text-ink-2">
       <select
         value={mode ?? ""}
         onChange={(e) =>
           onModeChange((e.target.value || null) as TravelMode | null)
         }
         aria-label="到下一站的交通方式"
-        className="rounded border border-gray-300 px-1 py-0.5"
+        className="rounded-full border border-rule bg-board px-2 py-0.5 font-bold text-ink"
       >
-        <option value="">選交通方式</option>
+        <option value="">怎麼去下一站？</option>
         <option value="WALK">{MODE_LABELS.WALK}</option>
         <option value="DRIVE">{MODE_LABELS.DRIVE}</option>
         <option value="TRANSIT">{MODE_LABELS.TRANSIT}</option>
       </select>
       {ready && legQuery.isPending && <span>計算中…</span>}
       {legQuery.isError && (
-        <span className="text-red-600">{legQuery.error.message}</span>
+        <span className="text-[#E5302F]">{legQuery.error.message}</span>
       )}
       {ready && legQuery.data && (
-        <span>
-          約 {formatMinutes(legQuery.data.duration_minutes)}・
-          {formatDistance(legQuery.data.distance_meters)}
+        <span className="font-num">
+          約 {formatMinutes(legQuery.data.duration_minutes)}
+          <span className="ml-2">
+            {formatDistance(legQuery.data.distance_meters)}
+          </span>
           {legQuery.data.estimated && "（直線估算）"}
         </span>
       )}

@@ -1,46 +1,16 @@
 "use client";
 
-import { useQuery } from "@tanstack/react-query";
-import { useEffect, useRef, useState } from "react";
-
-import { getDestinationPhoto } from "@/app/lib/api";
+import { usePlacePhoto } from "@/app/lib/usePlacePhoto";
 
 type Props = {
   destinationId: number;
   name: string; // 景點名稱：圖片載不出來、或用螢幕閱讀器的人，會看到（聽到）這個
 };
 
-// 景點照片：捲到畫面附近才去拿（每拿一張都算 Google 的額度），下面標出拍照的人
+// 搜尋結果卡片上的照片：捲到畫面附近才去拿，下面標出拍照的人
 export default function PlacePhoto({ destinationId, name }: Props) {
-  const boxRef = useRef<HTMLDivElement>(null); // 照片的框，等一下請瀏覽器盯著它
-  const [nearScreen, setNearScreen] = useState(false); // 框有沒有捲到畫面附近過
-
-  useEffect(() => {
-    const box = boxRef.current;
-    if (!box) return;
-    // 請瀏覽器幫忙盯著這個框：進到畫面、或離畫面不到 200px，就通知我們
-    const observer = new IntersectionObserver(
-      // 瀏覽器有時會一次送好幾筆（例如很快就捲過去），只要有一筆說「進來了」就算
-      (entries) => {
-        if (entries.some((entry) => entry.isIntersecting)) {
-          setNearScreen(true);
-          observer.disconnect(); // 看到一次就夠了，不用再盯
-        }
-      },
-      { rootMargin: "200px" },
-    );
-    observer.observe(box);
-    // 收拾：卡片不見了（例如換搜別的城市），也不用再盯
-    return () => observer.disconnect();
-  }, []);
-
-  const { data: photo, isError } = useQuery({
-    queryKey: ["photo", destinationId],
-    queryFn: () => getDestinationPhoto(destinationId),
-    enabled: nearScreen, // 還沒捲到附近，就先不要拿
-    staleTime: Infinity, // 這一頁開著的時候，同一個景點不要拿第二次（又算一次額度）
-    retry: false,
-  });
+  // 什麼時候拿、怎麼拿，都在 usePlacePhoto 裡；這裡只管畫出來
+  const { boxRef, photo, isError } = usePlacePhoto(destinationId);
 
   return (
     <figure>

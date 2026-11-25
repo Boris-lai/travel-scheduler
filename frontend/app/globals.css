@@ -60,3 +60,9 @@
     stroke-dashoffset: 0;
   }
 }
+
+/* 表單的輸入框：「我的行程」、登入頁、景點池的搜尋框都長這樣。
+   取一個名字，寫 className="field" 就好，不用每次都抄一長串 */
+@utility field {
+  @apply rounded-md border-2 border-rule bg-board px-3 py-2;
+}
