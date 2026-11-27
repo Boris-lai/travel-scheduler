@@ -66,3 +66,48 @@
 @utility field {
   @apply rounded-md border-2 border-rule bg-board px-3 py-2;
 }
+
+/* 乘車指南（driver.js）的對話框：換成深藍站牌的樣子。
+   driver.js 有自己的樣式，前面多加 .route-guide，選得比它更準，才蓋得過去。
+   寫在 { } 裡面的規則，只管這個對話框裡面的東西 */
+.driver-popover.route-guide {
+  @apply max-w-80 rounded-md bg-ink font-sans text-white shadow-lg;
+
+  .driver-popover-title {
+    @apply pr-6 text-lg leading-snug font-black;
+  }
+  .driver-popover-description {
+    @apply mt-2 leading-relaxed text-white/85;
+  }
+  .driver-popover-progress-text {
+    @apply font-num text-sm font-bold text-white/70;
+  }
+  .driver-popover-footer-btn {
+    @apply rounded-full border border-white/60 bg-transparent px-3 py-1 text-sm font-bold text-white hover:bg-white hover:text-ink;
+  }
+  .driver-popover-next-btn {
+    @apply border-white bg-white text-ink hover:bg-white/85;
+  }
+  /* 用鍵盤移動時的框：深藍底上看不到藍框，換成白框 */
+  button:focus-visible {
+    outline: 3px solid #fff;
+    outline-offset: 2px;
+  }
+  .driver-popover-close-btn {
+    @apply text-white/60 hover:text-white;
+  }
+
+  /* 小箭頭是用邊框畫的：朝哪一邊，那一邊的邊框就是箭頭的顏色 */
+  .driver-popover-arrow-side-left {
+    border-left-color: var(--color-ink);
+  }
+  .driver-popover-arrow-side-right {
+    border-right-color: var(--color-ink);
+  }
+  .driver-popover-arrow-side-top {
+    border-top-color: var(--color-ink);
+  }
+  .driver-popover-arrow-side-bottom {
+    border-bottom-color: var(--color-ink);
+  }
+}

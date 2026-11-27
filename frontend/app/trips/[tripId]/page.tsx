@@ -16,6 +16,7 @@ import GooglePlaceSearch from "@/app/components/GooglePlaceSearch";
 import PlaceThumb from "@/app/components/PlaceThumb";
 import DayBadge from "@/app/components/DayBadge";
 import DayTabs from "@/app/components/DayTabs";
+import EditTour from "@/app/components/EditTour";
 import ShareBox from "@/app/components/ShareBox";
 import SortableStop from "@/app/components/SortableStop";
 import TripMap from "@/app/components/TripMap";
@@ -197,18 +198,27 @@ export default function TripEditPage() {
 
   return (
     <main className="mx-auto max-w-5xl px-4 py-8 sm:px-6">
-      <h1 className="text-3xl font-black sm:text-4xl">{trip.title}</h1>
-      <div className="mt-2">
-        <TripMeta days={trip.days} startDate={trip.start_date} />
+      {/* 標題在左，「乘車指南」按鈕在右 */}
+      <div className="flex items-start justify-between gap-4">
+        <div>
+          <h1 className="text-3xl font-black sm:text-4xl">{trip.title}</h1>
+          <div className="mt-2">
+            <TripMeta days={trip.days} startDate={trip.start_date} />
+          </div>
+        </div>
+        <EditTour ready={placesQuery.isSuccess && itineraryQuery.isSuccess} />
       </div>
 
-      <div className="mt-4 mb-6">
+      <div className="mt-4 mb-6" data-tour="share">
         <ShareBox trip={trip} />
       </div>
 
       <div className="grid gap-6 md:grid-cols-[1fr_2fr]">
         {/* 左邊：景點池 */}
-        <section className="rounded-md border border-rule bg-board p-5">
+        <section
+          className="rounded-md border border-rule bg-board p-5"
+          data-tour="pool"
+        >
           <h2 className="mb-3 text-xl font-black">景點池</h2>
           <GooglePlaceSearch tripId={tripId} />
           {placesQuery.isError && (
@@ -296,7 +306,7 @@ export default function TripEditPage() {
 
         {/* 右邊：每日行程 */}
         <section className="rounded-md border border-rule bg-board p-5">
-          <div className="mb-5">
+          <div className="mb-5" data-tour="days">
             <DayTabs
               days={trip.days}
               startDate={trip.start_date}
@@ -342,49 +352,51 @@ export default function TripEditPage() {
               </motion.div>
             )}
           </AnimatePresence>
-
-          {itineraryQuery.isPending && (
-            <p className="text-sm text-ink-2">載入中…</p>
-          )}
-          {itineraryQuery.isError && (
-            <p className="text-sm text-[#E5302F]">
-              {itineraryQuery.error.message}
-            </p>
-          )}
-          {itineraryQuery.isSuccess && dayItems.length === 0 && (
-            <p className="text-sm text-ink-2">
-              這一天還沒有排景點，從左邊的景點池排進來吧
-            </p>
-          )}
-          {/* DndContext：拖拉的範圍，放開時呼叫 handleDragEnd
+          {/* 乘車指南的第 3 站：這一天的每一站。還沒排景點時，亮起來的是「還沒有排景點」那句話 */}
+          <div data-tour="route">
+            {itineraryQuery.isPending && (
+              <p className="text-sm text-ink-2">載入中…</p>
+            )}
+            {itineraryQuery.isError && (
+              <p className="text-sm text-[#E5302F]">
+                {itineraryQuery.error.message}
+              </p>
+            )}
+            {itineraryQuery.isSuccess && dayItems.length === 0 && (
+              <p className="text-sm text-ink-2">
+                這一天還沒有排景點，從左邊的景點池排進來吧
+              </p>
+            )}
+            {/* DndContext：拖拉的範圍，放開時呼叫 handleDragEnd
               SortableContext：這一串可以排序，順序就是 items 裡 id 的順序 */}
-          <DndContext
-            collisionDetection={closestCenter}
-            onDragEnd={handleDragEnd}
-          >
-            <SortableContext
-              items={dayItems.map((item) => item.id)}
-              strategy={verticalListSortingStrategy}
+            <DndContext
+              collisionDetection={closestCenter}
+              onDragEnd={handleDragEnd}
             >
-              <ol>
-                {dayItems.map((item, index) => (
-                  <SortableStop
-                    key={item.id}
-                    item={item}
-                    index={index}
-                    next={dayItems[index + 1]}
-                    color={lineColor(activeDay)}
-                    onTimeChange={(field, value) =>
-                      changeTime(item.id, field, value)
-                    }
-                    onModeChange={(mode) => changeMode(item.id, mode)}
-                    onRemove={() => removeItem.mutate(item.id)}
-                    removeDisabled={dirty}
-                  />
-                ))}
-              </ol>
-            </SortableContext>
-          </DndContext>
+              <SortableContext
+                items={dayItems.map((item) => item.id)}
+                strategy={verticalListSortingStrategy}
+              >
+                <ol>
+                  {dayItems.map((item, index) => (
+                    <SortableStop
+                      key={item.id}
+                      item={item}
+                      index={index}
+                      next={dayItems[index + 1]}
+                      color={lineColor(activeDay)}
+                      onTimeChange={(field, value) =>
+                        changeTime(item.id, field, value)
+                      }
+                      onModeChange={(mode) => changeMode(item.id, mode)}
+                      onRemove={() => removeItem.mutate(item.id)}
+                      removeDisabled={dirty}
+                    />
+                  ))}
+                </ol>
+              </SortableContext>
+            </DndContext>
+          </div>
 
           {/* 地圖跟清單用同一份 dayItems：拖拉、換天，地圖都會跟著變 */}
           <div className="mt-4">

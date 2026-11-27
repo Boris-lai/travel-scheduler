@@ -1,6 +1,6 @@
 # 第 9 課：畫面美化（路線圖風格）
 
-> **狀態**：第 1 段（站牌和路線色）✅ ／ 第 2 段（首頁）✅ ／ 第 3 段（景點照片）✅ ／ 插曲（搜尋比對）✅ ／ 第 4 段上（路線）✅ ／ 第 4 段中（站牌樣式）✅ ／ 第 4 段下（時間選單、景點池照片）✅ ／ 第 5 段上（通知、彩帶）✅ ／ 第 5 段下（動畫）✅ ／ 第 6 段（導覽）⏳
+> **狀態**：第 1 段（站牌和路線色）✅ ／ 第 2 段（首頁）✅ ／ 第 3 段（景點照片）✅ ／ 插曲（搜尋比對）✅ ／ 第 4 段上（路線）✅ ／ 第 4 段中（站牌樣式）✅ ／ 第 4 段下（時間選單、景點池照片）✅ ／ 第 5 段上（通知、彩帶）✅ ／ 第 5 段下（動畫）✅ ／ 第 6 段（導覽）✅ ／ 第 7 段（探索）⏳
 > **日期**：2026-11-21 ～
 > **對照原專案**：`frontend/app/globals.css`、`frontend/app/layout.tsx`、`frontend/app/components/layout/`、`frontend/app/components/home/`、`frontend/app/components/ui/`
 
@@ -46,7 +46,7 @@
 | 3 | 景點照片：後端去 Google 拿照片網址（Google 不准存，所以不快取），搜尋結果的卡片顯示照片和拍照的人 | Google 照片 API、`IntersectionObserver` |
 | 4 | 編輯頁變成路線圖，拆成上中下：上＝每日行程變成路線（交通方式畫在線上、地圖用路線色、分享頁一起改）；中＝編輯頁其他部分、我的行程、登入頁換成站牌樣式；下＝自訂時間選單、景點池加照片 | — |
 | 5 | 回饋，拆成上下：上＝通知、存檔彩帶（用路線色）；下＝進場、離場動畫 | `react-hot-toast`、`canvas-confetti`、`motion` |
-| 6 | 導覽：第一次進編輯頁的「乘車指南」 | `driver.js` |
+| 6 | 導覽：第一次進編輯頁自己跳出來的「乘車指南」，之後隨時按按鈕再看 | `driver.js` |
 | 7 | 探索：「公開到探索」的開關（預設不公開），首頁顯示「其他人的路線」 | — |
 
 每一段改完，那幾頁就換成新風格；還沒輪到的頁面會先維持原本的藍色按鈕，到它那一段再換。
@@ -4815,3 +4815,611 @@ frontend/
   - 草稿看板出現 3 → 80px、取消後收回去。
   - 時間選單打開、關掉都有淡入淡出和 8px 的位移；開「減少動態效果」只剩淡入。
   - 5 上的通知、彩帶也還正常。沒有錯誤。
+
+---
+
+## 第 6 段：乘車指南（導覽）
+
+第一次打開編輯頁的人，不知道景點池、分頁、拖拉、分享各在哪裡。這一段做一個**乘車指南**：畫面變暗，一次亮一塊，旁邊的深藍色小看板說明這一塊在做什麼，按「下一站」換下一塊。
+
+| 站 | 亮哪一塊 | 說什麼 |
+|---|---|---|
+| 1 | 景點池 | 想去的地方先放這裡，按「排到第幾天」排進路線 |
+| 2 | 每一天的分頁 | 一天一條路線、一個顏色，地圖的圖釘也是這個顏色 |
+| 3 | 這一天的每一站 | 拖拉換順序、選時間、選交通方式，改完按「儲存」 |
+| 4 | 分享 | 產生連結，拿到的人只能看 |
+| 5 | 「乘車指南」按鈕 | 忘了怎麼用，隨時按這裡再看一次 |
+
+- **只有第一次會自己跳出來**，看過一次就記在瀏覽器裡。
+- 標題右邊多一個「乘車指南」按鈕，**隨時可以再看**（原專案看過就沒辦法再看了）。
+
+### 開始前的測試結果（2026-11-25）
+
+一樣在 scratch 用 `pretest14` 測，**你的資料一筆都沒動**。
+
+- **第一次打開編輯頁**：0.3 秒後自己開始，亮的是景點池，下面寫「1 / 5」。畫面上只有一個指南（沒有重複跳兩個）。
+- **一站一站按「下一站」**：分頁 → 這一天的每一站 → 分享 → 「乘車指南」按鈕。最後一站的按鈕變成「開始排行程」，按下去就關掉，瀏覽器記下 `seen-edit-tour = yes`。
+- **重新整理**：不會再跳。
+- **按「乘車指南」**：再出現一次。按鍵盤 `→` 換到下一站；按 `Esc` 關掉。
+- **導覽中點「排到第 1 天」**：沒反應，行程沒有多一站（亮起來的那一塊只能看）。
+- **還沒排景點的那一天（第 3 天）**：第 3 站亮的是「這一天還沒有排景點」那句話。
+- **導覽開著的時候按瀏覽器的「上一頁」**：回到「我的行程」，深藍遮罩跟著消失，按鈕都按得到。
+- **手機寬度（390px）**：5 站的看板都在畫面裡面，沒有左右捲動。
+- **開「減少動態效果」**：看板直接出現，沒有淡入。
+- 型別檢查、lint 都通過，主控台沒有新的錯誤。
+
+另外做了兩個**對照實驗**，證明下面「兩個清理」真的需要：
+
+| 拿掉哪一行 | 做什麼 | 結果 |
+|---|---|---|
+| 離開頁面時關掉導覽（`tourRef.current?.destroy()`） | 導覽開著時按「上一頁」 | 「我的行程」頁上還蓋著深藍遮罩和第 1 站的看板，**整頁的按鈕都按不到** |
+| 取消計時器（`clearTimeout(timer)`） | 從「我的行程」點進編輯頁，0.3 秒內按「上一頁」 | 已經回到「我的行程」了，導覽才跳出來 |
+
+### 1. 學到的觀念
+
+#### driver.js 在做什麼
+
+`driver.js` 做三件事：
+
+1. 整個畫面蓋上一層半透明的**遮罩**。
+2. 遮罩在要介紹的那一塊**挖一個洞**，那一塊就像「亮起來」。
+3. 洞的旁邊放一個**小看板**（標題、說明、上一站／下一站）。
+
+你只要給它一串「站」：
+
+```ts
+driver({
+  steps: [
+    { element: '[data-tour="pool"]', popover: { title: "景點池…", description: "…" } },
+    { element: '[data-tour="days"]', popover: { title: "一天一條路線", description: "…" } },
+    // …
+  ],
+});
+```
+
+`element` 是「要亮哪一塊」，寫法跟 CSS 選擇器一樣：`'[data-tour="pool"]'` 就是「有 `data-tour="pool"` 的那個元素」。名字打錯、找不到的話，driver.js 會把看板放在**畫面正中間**，什麼都沒亮（測過）。
+
+#### 為什麼用 `data-tour`，不用 `className` 或 `id`
+
+```tsx
+<section className="rounded-md border border-rule bg-board p-5" data-tour="pool">
+```
+
+- `className` 是給**樣式**用的。哪天你把 `p-5` 改成 `p-4`，導覽就找不到了，而且你改樣式時根本不會想到導覽。
+- `id` 一頁只能有一個，名字也可能跟別的東西撞到。
+- `data-` 開頭的屬性是**自己取名的標籤**，瀏覽器不會拿它做任何事。寫 `data-tour`，以後看到的人一眼就知道「這是給導覽用的，不要亂刪」。
+
+#### 只跳一次：記在 localStorage
+
+第 8 課（匿名行程）用過 `localStorage`：存在**這台電腦這個瀏覽器**的小抽屜，重新整理、關掉再開都還在。
+
+```ts
+function hasSeenTour() {
+  try {
+    return localStorage.getItem(SEEN_KEY) === "yes";
+  } catch {
+    return true; // 抽屜打不開（瀏覽器擋掉了）：當作看過，不要每次都跳出來
+  }
+}
+```
+
+- 為什麼包 `try`：有些瀏覽器設定（例如封鎖網站資料）會讓 `localStorage` 一碰就**丟錯誤**。沒包的話，整個編輯頁會壞掉。第 8 課的 `anonTrips.ts` 也是這樣包的。
+- 什麼時候記「看過了」：`onDestroyed: markTourSeen`。導覽**關掉之後** driver.js 會呼叫它，不管是走完、按 ✕、按 `Esc`、還是點旁邊暗掉的地方，都算看過。
+- 換一台電腦、換一個瀏覽器，就會再看到一次。導覽不是什麼重要資料，這樣剛好。
+
+#### useEffect 開了東西，就要記得收
+
+```tsx
+// 第一次來：等一下下再開始
+useEffect(() => {
+  if (!ready || hasSeenTour()) return;
+  const timer = setTimeout(() => { … }, 300);
+  return () => clearTimeout(timer); // 還沒開始就離開：取消
+}, [ready]);
+
+// 離開這一頁時，導覽還開著：關掉
+useEffect(() => {
+  return () => tourRef.current?.destroy();
+}, []);
+```
+
+`return () => ...` 是 useEffect 的**清理**：元件要從畫面上拿掉（例如換頁）時會執行。這不是新東西，你已經寫過三次了：
+
+| 哪裡 | 開了什麼 | 清理 |
+|---|---|---|
+| 第 5 課 搜尋頁 | SSE 連線 | `es.close()` |
+| 第 9 課第 3 段 照片 | `IntersectionObserver` | `observer.disconnect()` |
+| 第 9 課第 4 段下 時間選單 | `document` 上的事件 | `removeEventListener(...)` |
+| **這一段** | 計時器、導覽 | `clearTimeout(timer)`、`tour.destroy()` |
+
+為什麼導覽特別需要收：driver.js 的遮罩和看板**不是 React 畫的**，是它自己直接加在網頁最外層的。React 換頁時只會拿掉自己畫的東西，driver.js 的遮罩會留下來，蓋住下一頁（上面的對照實驗）。
+
+#### useRef：記住東西，但不重畫畫面
+
+```tsx
+const tourRef = useRef<Driver | null>(null);
+```
+
+時間選單（第 4 段下）用 `useRef` 記住**畫面上的元素**（按鈕、外框）。這裡記住的是**正在跑的導覽**。
+
+- 用 `useState` 記的話，每次改都會重畫整個元件，但導覽換站跟畫面要不要重畫一點關係都沒有。
+- 用一般的變數（`let tour`）的話，元件每畫一次就重來一次，離開頁面時就找不到「剛剛那一個」了。
+
+`useRef` 剛好介於中間：一直記得，改它也不會重畫。
+
+#### 套件自己的樣式，怎麼蓋過去
+
+driver.js 有自己的 CSS（`driver.js/dist/driver.css`），看板是白底黑字。我們要改成深藍站牌：
+
+1. **給看板取一個自己的名字**：`popoverClass: "route-guide"`，看板就會多一個 `route-guide` class。
+2. **選得比它更準**：driver.js 寫 `.driver-popover { background-color: #fff }`，一個 class。我們寫 `.driver-popover.route-guide`，**兩個 class**（同一個元素同時有這兩個），比較「準」，瀏覽器聽我們的。
+
+如果只寫 `.route-guide`，跟 `.driver-popover` 一樣準，那就看誰比較晚載入。測過：driver.js 的 CSS 比 `globals.css` **晚**載入，所以我們會輸，看板還是白的。
+
+`{ }` 裡面還可以再寫規則，只管這個看板**裡面**的東西：
+
+```css
+.driver-popover.route-guide {
+  @apply bg-ink text-white …;
+
+  .driver-popover-title {
+    @apply text-lg font-black;
+  }
+}
+```
+
+裡面那條等於 `.driver-popover.route-guide .driver-popover-title`。`@apply` 跟第 4 段中的 `@utility field` 一樣，直接用 Tailwind 的 class 名字，顏色、字型都跟網站其他地方一致。
+
+#### 小箭頭是用邊框畫的
+
+看板旁邊指向亮起來那一塊的小三角形，其實是一個**寬高 0、四邊都有粗邊框**的方塊。四個邊框裡只有一邊有顏色，其他三邊透明，看起來就是一個三角形。看板在左邊時，箭頭朝右，有顏色的是「左邊框」……所以要把四個方向的那一邊都換成站名藍。
+
+#### 一些小地方
+
+- `disableActiveInteraction: true`：導覽中，亮起來的那一塊**只能看、不能按**。不然在第 1 站順手按了「排到第 1 天」，行程就真的多一站了；景點池沒景點時，裡面還有一個「搜尋頁」連結，按了會換頁。
+- `animate: !window.matchMedia("(prefers-reduced-motion: reduce)").matches`：開了「減少動態效果」的人不要淡入淡出。這是第 4 個照顧到這件事的地方：
+
+  | 哪裡 | 怎麼做 |
+  |---|---|
+  | 首頁的路線（第 2 段） | CSS 的 `@media (prefers-reduced-motion: reduce)` |
+  | 存檔彩帶（第 5 段上） | `disableForReducedMotion: true` |
+  | 進場、離場動畫（第 5 段下） | `MotionConfig reducedMotion="user"` |
+  | 乘車指南（這一段） | `animate: false` |
+
+- **鍵盤**：driver.js 自己就會處理：`←` `→` 換站、`Esc` 關掉、`Tab` 只在看板的按鈕之間移動。我們只補了一件事：網站的藍色焦點框在深藍底上看不到，看板裡的按鈕換成**白框**。
+- **只放自己寫的字**：driver.js 把 `title`、`description` 當成 HTML 放進去。我們寫死的說明沒問題；但不要把使用者輸入的東西（例如行程名稱）放進去，有人在名稱裡寫 HTML 的話，會被當成網頁的一部分執行。
+
+### 2. 實作步驟
+
+這一段**只改前端**：新增 1 個檔、改 2 個檔，加上裝一個套件。
+
+#### 步驟 64：裝 `driver.js`
+
+在 `frontend` 資料夾輸入：
+
+```bash
+npm install driver.js@1.10.2
+```
+
+為什麼不用最新版：1.11.0（17 天前）改了很多東西，之後 5 天內又連出 1.12.0、1.12.1、1.13.0、1.14.0，看起來還在修。1.10.2 已經 5 週沒有再改，比較穩。原專案用的是更舊的 1.4，用法一樣。
+
+#### 步驟 65：新增 `app/components/EditTour.tsx`
+
+```tsx
+"use client";
+
+import { driver, type Driver } from "driver.js";
+import "driver.js/dist/driver.css";
+import { useEffect, useRef } from "react";
+
+// 看過導覽了沒，記在瀏覽器的抽屜（localStorage）裡
+const SEEN_KEY = "seen-edit-tour";
+
+function hasSeenTour() {
+  try {
+    return localStorage.getItem(SEEN_KEY) === "yes";
+  } catch {
+    return true; // 抽屜打不開（瀏覽器擋掉了）：當作看過，不要每次都跳出來
+  }
+}
+
+function markTourSeen() {
+  try {
+    localStorage.setItem(SEEN_KEY, "yes");
+  } catch {
+    // 記不起來就算了，頂多下次再看一次
+  }
+}
+
+// 乘車指南的每一站。element 用 data-tour 找：編輯頁上寫了 data-tour="pool" 的那一塊，就是第 1 站
+function createTour(): Driver {
+  return driver({
+    steps: [
+      {
+        element: '[data-tour="pool"]',
+        popover: {
+          title: "景點池：想去的地方先放這裡",
+          description:
+            "搜尋頁加進來的景點都在這裡，也可以用上面的框直接找 Google。按「排到第幾天」，就排進那一天的路線。",
+        },
+      },
+      {
+        element: '[data-tour="days"]',
+        popover: {
+          title: "一天一條路線",
+          description:
+            "每一天有自己的顏色，地圖上的圖釘也是這個顏色。點一下就換到那一天。",
+        },
+      },
+      {
+        element: '[data-tour="route"]',
+        popover: {
+          title: "排順序、填時間",
+          description:
+            "按住 ⠿ 上下拖，換順序；點「抵達」「離開」選時間；兩站中間選怎麼去。改完會出現深藍色的看板，按「儲存」才算數。",
+        },
+      },
+      {
+        element: '[data-tour="share"]',
+        popover: {
+          title: "分享給旅伴",
+          description: "產生一個連結傳給別人，拿到的人只能看、不能改。",
+        },
+      },
+      {
+        element: '[data-tour="guide"]',
+        popover: {
+          title: "忘了怎麼用？",
+          description: "隨時按這裡，再看一次乘車指南。",
+        },
+      },
+    ],
+    showProgress: true,
+    progressText: "{{current}} / {{total}}",
+    nextBtnText: "下一站",
+    prevBtnText: "上一站",
+    doneBtnText: "開始排行程",
+    popoverClass: "route-guide", // globals.css 用這個名字換成站牌的樣子
+    overlayColor: "#13294B", // 遮罩用站名藍，不用預設的黑色
+    overlayOpacity: 0.55,
+    stageRadius: 6,
+    disableActiveInteraction: true, // 導覽中，亮起來的那一塊只能看，不能按
+    // 系統設定了「減少動態效果」：不要淡入淡出
+    animate: !window.matchMedia("(prefers-reduced-motion: reduce)").matches,
+    onDestroyed: markTourSeen, // 走完、按 ✕、按 Esc 都算看過
+  });
+}
+
+// 編輯頁右上角的「乘車指南」按鈕。第一次來的人，資料都到了就自己開始
+export default function EditTour({ ready }: { ready: boolean }) {
+  // 正在跑的導覽。用 useRef 記著：改它不會重畫畫面，離開這一頁時才找得到它
+  const tourRef = useRef<Driver | null>(null);
+
+  function start() {
+    tourRef.current?.destroy(); // 已經有一個在跑，先關掉
+    tourRef.current = createTour();
+    tourRef.current.drive();
+  }
+
+  // 第一次來：等景點池和行程都載入好，再等 0.3 秒讓畫面排好，才開始
+  useEffect(() => {
+    if (!ready || hasSeenTour()) return;
+    const timer = setTimeout(() => {
+      tourRef.current = createTour();
+      tourRef.current.drive();
+    }, 300);
+    return () => clearTimeout(timer); // 還沒開始就離開：取消
+  }, [ready]);
+
+  // 離開這一頁（例如按瀏覽器的上一頁）時導覽還開著：關掉，不然深藍遮罩會留到下一頁
+  useEffect(() => {
+    return () => tourRef.current?.destroy();
+  }, []);
+
+  return (
+    <button
+      type="button"
+      onClick={start}
+      data-tour="guide"
+      className="shrink-0 rounded-full border-2 border-ink px-4 py-1 text-sm font-bold hover:bg-ink hover:text-white"
+    >
+      乘車指南
+    </button>
+  );
+}
+```
+
+幾個地方：
+
+- `import { driver, type Driver }`：小寫的 `driver` 是「做一個導覽」的函式；大寫的 `Driver` 是它做出來的東西的**型別**。前面加 `type`，跟編輯頁 `import { ..., type DragEndEvent } from "@dnd-kit/core"` 一樣。
+- `import "driver.js/dist/driver.css";`：把 driver.js 的樣式載進來。沒有這行，遮罩和看板會完全沒有樣式、亂掉。
+- `createTour`、`hasSeenTour`、`markTourSeen` 寫在元件**外面**：它們不需要 props 或 state，放外面就不會每畫一次重做一次，useEffect 也不用把它們列進 `[ ]`。
+- `"{{current}} / {{total}}"`：driver.js 會把 `{{current}}` 換成第幾站、`{{total}}` 換成總共幾站。
+- 為什麼按鈕和導覽放在同一個元件：編輯頁已經 400 多行了，導覽的東西全部收在這裡，編輯頁只要放一個 `<EditTour ready={...} />`。
+
+#### 步驟 66：`app/globals.css` 最下面加這一段
+
+```css
+/* 乘車指南（driver.js）的對話框：換成深藍站牌的樣子。
+   driver.js 有自己的樣式，前面多加 .route-guide，選得比它更準，才蓋得過去。
+   寫在 { } 裡面的規則，只管這個對話框裡面的東西 */
+.driver-popover.route-guide {
+  @apply max-w-80 rounded-md bg-ink font-sans text-white shadow-lg;
+
+  .driver-popover-title {
+    @apply pr-6 text-lg leading-snug font-black;
+  }
+  .driver-popover-description {
+    @apply mt-2 leading-relaxed text-white/85;
+  }
+  .driver-popover-progress-text {
+    @apply font-num text-sm font-bold text-white/70;
+  }
+  .driver-popover-footer-btn {
+    @apply rounded-full border border-white/60 bg-transparent px-3 py-1 text-sm font-bold text-white hover:bg-white hover:text-ink;
+  }
+  .driver-popover-next-btn {
+    @apply border-white bg-white text-ink hover:bg-white/85;
+  }
+  /* 用鍵盤移動時的框：深藍底上看不到藍框，換成白框 */
+  button:focus-visible {
+    outline: 3px solid #fff;
+    outline-offset: 2px;
+  }
+  .driver-popover-close-btn {
+    @apply text-white/60 hover:text-white;
+  }
+
+  /* 小箭頭是用邊框畫的：朝哪一邊，那一邊的邊框就是箭頭的顏色 */
+  .driver-popover-arrow-side-left {
+    border-left-color: var(--color-ink);
+  }
+  .driver-popover-arrow-side-right {
+    border-right-color: var(--color-ink);
+  }
+  .driver-popover-arrow-side-top {
+    border-top-color: var(--color-ink);
+  }
+  .driver-popover-arrow-side-bottom {
+    border-bottom-color: var(--color-ink);
+  }
+}
+```
+
+- 「下一站」是白底深藍字（主要的按鈕），「上一站」是白框（次要的），跟草稿看板的「儲存」「取消」一樣。
+- `.driver-popover-title` 這些名字是 driver.js 取的，不是我們取的。要改哪一塊，就是在瀏覽器的開發者工具裡點那一塊，看它的 class 叫什麼。
+
+#### 步驟 67：編輯頁 `app/trips/[tripId]/page.tsx` 改六個地方
+
+都是小地方，大部分只是**加一個 `data-tour`**。
+
+**① import** 多一行（`import DayTabs ...` 的下面）：
+
+```tsx
+import EditTour from "@/app/components/EditTour";
+```
+
+**② 最上面的標題**：`return (` 下面，這四行：
+
+```tsx
+      <h1 className="text-3xl font-black sm:text-4xl">{trip.title}</h1>
+      <div className="mt-2">
+        <TripMeta days={trip.days} startDate={trip.start_date} />
+      </div>
+```
+
+換成：
+
+```tsx
+      {/* 標題在左，「乘車指南」按鈕在右 */}
+      <div className="flex items-start justify-between gap-4">
+        <div>
+          <h1 className="text-3xl font-black sm:text-4xl">{trip.title}</h1>
+          <div className="mt-2">
+            <TripMeta days={trip.days} startDate={trip.start_date} />
+          </div>
+        </div>
+        <EditTour ready={placesQuery.isSuccess && itineraryQuery.isSuccess} />
+      </div>
+```
+
+`ready`：景點池和行程**都載入好**才算準備好。還在「載入中…」就開始的話，第 1 站、第 3 站亮的那一塊等一下還會變大小。
+
+**③ 分享**：`<ShareBox trip={trip} />` 外面那一層加 `data-tour="share"`：
+
+```tsx
+      <div className="mt-4 mb-6" data-tour="share">
+```
+
+**④ 景點池**：`{/* 左邊：景點池 */}` 下面那個 `<section ...>` 加 `data-tour="pool"`：
+
+```tsx
+        <section
+          className="rounded-md border border-rule bg-board p-5"
+          data-tour="pool"
+        >
+```
+
+注意：`{/* 右邊：每日行程 */}` 下面還有一個長得一模一樣的 `<section ...>`，**那個不要加**。
+
+**⑤ 每一天的分頁**：`<DayTabs` 上面那個 `<div className="mb-5">` 加 `data-tour="days"`：
+
+```tsx
+          <div className="mb-5" data-tour="days">
+```
+
+**⑥ 這一天的每一站**：加一層 `<div data-tour="route">`，把「載入中／錯誤／還沒排景點」三句話和整個 `DndContext` 包起來。只要**加兩行**：
+
+- 在 `{itineraryQuery.isPending && (` 的**上面**加：
+
+  ```tsx
+            {/* 乘車指南的第 3 站：這一天的每一站。還沒排景點時，亮起來的是「還沒有排景點」那句話 */}
+            <div data-tour="route">
+  ```
+
+- 在 `</DndContext>` 的**下面**加：
+
+  ```tsx
+            </div>
+  ```
+
+中間那一大段**不用重打**。存檔時編輯器會自己把中間往右縮排；沒有縮排也不影響功能。
+
+為什麼不直接加在 `<ol>` 上：這一天還沒排景點時，`<ol>` 裡面是空的、高度 0，第 3 站就會亮一條看不見的線。包在外面這一層，沒有景點時亮的就是「這一天還沒有排景點」那句話。
+
+改完之後，這一段長這樣（中間 `SortableContext` 那些沒變，省略）：
+
+```tsx
+          {/* 乘車指南的第 3 站：這一天的每一站。還沒排景點時，亮起來的是「還沒有排景點」那句話 */}
+          <div data-tour="route">
+            {itineraryQuery.isPending && (
+              <p className="text-sm text-ink-2">載入中…</p>
+            )}
+            {itineraryQuery.isError && (
+              ...
+            )}
+            {itineraryQuery.isSuccess && dayItems.length === 0 && (
+              ...
+            )}
+            {/* DndContext：... */}
+            <DndContext
+              collisionDetection={closestCenter}
+              onDragEnd={handleDragEnd}
+            >
+              ...
+            </DndContext>
+          </div>
+
+          {/* 地圖跟清單用同一份 dayItems：拖拉、換天，地圖都會跟著變 */}
+          <div className="mt-4">
+            <TripMap day={activeDay} items={dayItems} />
+          </div>
+```
+
+#### 步驟 68：測試
+
+確認前後端都在跑，登入，打開一個行程的編輯頁。
+
+**① 第一次：自己開始**
+
+1. 你可能之前開過編輯頁，但那時候還沒有導覽，瀏覽器沒記過，所以這次打開就會跳出來。
+2. 等一下下 → 畫面變暗（帶一點深藍），景點池亮起來，旁邊是深藍色的看板，左下寫「1 / 5」。
+3. 一直按「下一站」：分頁 → 這一天的每一站 → 分享 → 「乘車指南」按鈕。最後一站的按鈕是「開始排行程」，按下去就關掉。
+
+**② 記住了**
+
+1. 重新整理 → 不會再跳出來。
+2. 打開開發者工具 → 上面的 **Application** → 左邊 **Local Storage** → `http://localhost:3000` → 有一筆 `seen-edit-tour`，值是 `yes`。
+
+**③ 再看一次、用鍵盤**
+
+1. 按標題右邊的「乘車指南」→ 從第 1 站重新開始。
+2. 按鍵盤 `→` → 換到第 2 站；`←` → 回到第 1 站。
+3. 按 `Esc` → 關掉。
+
+**④ 導覽中按不到底下的東西**
+
+打開乘車指南，在第 1 站點景點池裡的「排到第 N 天」→ 沒反應，行程沒有多一站。按 `Esc` 關掉。
+
+**⑤ 還沒排景點的那一天**
+
+切到一個還沒排景點的天（沒有的話可以跳過）→ 按「乘車指南」→ 按到第 3 站 → 亮的是「這一天還沒有排景點」那句話。
+
+**⑥ 換頁時會收乾淨**
+
+1. 從「我的行程」點進一個行程。
+2. 按「乘車指南」，看板出現後，按瀏覽器的「上一頁」。
+3. 回到「我的行程」，畫面沒有變暗，按鈕都按得到。
+
+**⑦ 手機寬度**
+
+開發者工具左上角的手機圖示（Toggle device toolbar）→ 選一支手機 → 按「乘車指南」走一遍 → 每一站的看板都在畫面裡面。
+
+**⑧ 想再看一次「第一次」的樣子**
+
+開發者工具 → Application → Local Storage → `http://localhost:3000` → 在 `seen-edit-tour` 上按右鍵 → Delete → 重新整理。
+
+### 3. 這一段結束後的資料夾
+
+```
+frontend/
+├── package.json               ← 改：多了 driver.js
+└── app/
+    ├── components/
+    │   └── EditTour.tsx       ← 新增：乘車指南（按鈕＋第一次自己開始）
+    ├── globals.css            ← 改：最下面加乘車指南的樣式
+    └── trips/[tripId]/page.tsx ← 改：標題旁放 EditTour，五個地方加 data-tour
+```
+
+### 4. 跟原專案對照
+
+| 項目 | 原專案 | 我們 |
+|---|---|---|
+| 版本 | `driver.js` 1.4 | 1.10.2 |
+| 找要亮的那一塊 | `id`，電腦版、手機版各一組（`#tour-desktop-save`、`#tour-mobile-save`），程式要判斷螢幕寬度選哪一個 | `data-tour`，手機、電腦同一個畫面，不用判斷 |
+| 幾站 | 電腦 6 站、手機 7 站（多一站「展開地圖」），標題有表情符號 | 5 站，順著「放景點 → 排路線 → 分享」 |
+| 看過之後 | 沒辦法再看 | 標題旁的「乘車指南」隨時可以再看 |
+| 離開頁面 | 沒有關掉導覽；計時器也沒有取消 | `clearTimeout`、`destroy()` 都有收 |
+| 導覽中按到底下的按鈕 | 可以按 | 不能按（`disableActiveInteraction`） |
+| 看板樣式 | driver.js 預設的白底 | 深藍站牌、站名藍的遮罩 |
+| 減少動態效果 | 沒有處理 | `animate: false` |
+
+### 5. 常見踩雷
+
+| 症狀 | 原因 | 解法 |
+|---|---|---|
+| `Module not found: Can't resolve 'driver.js'` | 沒裝，或在專案最外層裝的 | 在 `frontend` 資料夾執行步驟 64 |
+| 看板擠在畫面左下角，沒有箭頭，按鈕疊在一起 | 少了 `import "driver.js/dist/driver.css";`（測過） | 對照步驟 65 第 4 行 |
+| 看板是白色的，不是深藍 | `popoverClass` 跟 CSS 的名字對不上（例如一邊寫 `route-guide`、一邊寫 `route_guide`）；或 CSS 只寫了 `.route-guide`，少了前面的 `.driver-popover` | 兩邊都是 `route-guide`；選擇器是 `.driver-popover.route-guide`（中間**沒有空格**） |
+| 小箭頭是白色的 | 少了最下面四條箭頭的規則 | 對照步驟 66 |
+| 看板出現在畫面正中間，什麼都沒亮 | `data-tour` 的名字跟 `EditTour.tsx` 裡寫的對不上 | 五個名字：`pool`、`days`、`route`、`share`、`guide` |
+| 打開編輯頁沒有自己跳出來 | 瀏覽器已經記了 `seen-edit-tour`（測過一次了） | 步驟 68 ⑧ 刪掉再重新整理 |
+| 每次重新整理都跳出來 | 少了 `onDestroyed: markTourSeen`，或兩個地方的 `SEEN_KEY` 不一樣 | 對照步驟 65 |
+| 按「上一頁」之後，整頁變暗、什麼都按不到 | 少了第二個 `useEffect`（離開時 `destroy()`） | 對照步驟 65；按 `Esc` 可以先關掉（測過） |
+| 景點池是空的時候，在第 1 站按了「搜尋頁」連結就換頁了 | 少了 `disableActiveInteraction: true` | 對照步驟 65 |
+| 檔案都對（跟教材一樣），看板還是白的 | 開發伺服器的快取沒更新，送出去的還是舊的 CSS（2026-11-27 遇過） | 停掉 `npm run dev` → 刪掉 `frontend/.next` → 再 `npm run dev` |
+
+### 📌 這一段的 3 個重點
+
+1. **driver.js ＝ 遮罩＋亮一塊＋小看板**：每一站用 `data-tour` 找要亮的地方（不跟樣式綁在一起），看過了記在 `localStorage`。
+2. **useEffect 開了東西就要收**：計時器 `clearTimeout`、導覽 `destroy()`。跟 SSE 的 `close()`、照片的 `disconnect()`、時間選單的 `removeEventListener` 是同一件事。
+3. **蓋過套件的樣式**：給它一個自己的 class 名字（`popoverClass`），再寫得比它更準（`.driver-popover.route-guide` 兩個 class）。
+
+### 6. 小測驗
+
+（提示：每題都可以用「如果不這樣做，會發生什麼壞事？」來想。）
+
+1. 為什麼用 `data-tour="pool"` 找景點池，不用它的 `className`？
+2. 第一個 `useEffect` 的 `return () => clearTimeout(timer)` 拿掉的話，會發生什麼事？
+3. 第二個 `useEffect`（離開時 `destroy()`）拿掉的話，會發生什麼事？為什麼 React 不會自己收掉？
+4. CSS 為什麼要寫 `.driver-popover.route-guide`，只寫 `.route-guide` 不行嗎？
+
+<details>
+<summary>點開看解答</summary>
+
+1. `className` 是給樣式用的。哪天把 `p-5` 改成 `p-4`，或整個換風格，導覽就找不到那一塊了，而且改樣式時不會想到導覽。`data-tour` 只給導覽用，看到的人也知道它是做什麼的，不會亂改。
+2. 從「我的行程」點進編輯頁，0.3 秒內又按「上一頁」：計時器還是會響，導覽在「我的行程」頁跳出來，要亮的東西都不在那一頁。（對照實驗測過。）
+3. 按「上一頁」之後，深藍遮罩和第 1 站的看板會留在「我的行程」頁，整頁的按鈕都按不到。因為遮罩不是 React 畫的，是 driver.js 自己加在網頁最外層的；React 換頁時只收自己畫的東西。
+4. `.route-guide` 只有一個 class，跟 driver.js 的 `.driver-popover` 一樣準，這時候誰比較晚載入誰贏。driver.js 的 CSS 比 `globals.css` 晚載入，所以看板還是白的。寫兩個 class 就比它準，不管誰先載入都是我們贏。
+
+</details>
+
+#### 你的實作紀錄（2026-11-27）
+
+- `driver.js` 裝好了，版本 1.10.2。
+- `EditTour.tsx`、`globals.css` 新加的那一段，跟教材一字不差。編輯頁六個地方都對：五個 `data-tour`（`share`、`pool`、`days`、`route`、`guide`）名字都跟 `EditTour.tsx` 對得上，`pool` 加在左邊的景點池、沒有加到右邊。只少了 `{/* 乘車指南的第 3 站 ... */}` 上面原本的空行，不影響。型別檢查、lint 都通過。
+- **遇到的狀況**：你的開發伺服器（3000）送出來的 CSS 裡，沒有 `.driver-popover.route-guide` 這一段，看板會是白的。檢查過：
+  - 你的 `globals.css` 單獨用 Tailwind 編譯，這一段有出來。
+  - 把整個前端複製一份，正式編譯（`next build`），產出的 CSS 裡也有。
+  - 所以檔案是對的，是開發伺服器的快取沒有更新。解法：停掉 `npm run dev` → 刪掉 `frontend/.next` 資料夾 → 再 `npm run dev`。
+- 你清掉 `.next`、重開之後，看板的 CSS 就出來了。
+- 用無頭瀏覽器打開**你的** 3000（`/api` 轉到測試用的後端和 `pretest14`，不動你的資料），步驟 68 的 ①～⑦ 全部通過：
+  - 看板、小箭頭、遮罩都是站名藍，遮罩透明度 0.55；「下一站」是白底。
+  - 5 站依序亮 `pool` → `days` → `route` → `share` → `guide`，最後一站是「開始排行程」。
+  - 記住了、重新整理不再跳；`→` `←` `Esc` 都正常。
+  - 導覽中點「排到第 N 天」沒反應，行程還是 5 站，也沒有跳通知。
+  - 沒排景點的第 3 天，第 3 站亮的是「這一天還沒有排景點」那句。
+  - 按「上一頁」回到「我的行程」，沒有遮罩，連結按得到。
+  - 手機寬度（390px）5 站的看板都在畫面裡，不會左右捲。
+  - 開「減少動態效果」沒有淡入淡出。
+- **教材修正**：原本寫「按 `Esc` 關掉後，焦點回到『乘車指南』按鈕」，只有在第 1 站直接按 `Esc` 才會這樣。換過一站（鍵盤、滑鼠都一樣）再關掉，焦點會跑到整頁上。這是 driver.js 本身的做法：每換一站，它就記下「現在焦點在誰身上」，關掉時還給它；換站時看板會重畫，原本有焦點的 ✕ 被拿掉，記到的就變成整頁。已經把前面那兩句改掉了。
