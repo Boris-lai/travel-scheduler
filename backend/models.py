@@ -2,6 +2,7 @@ from datetime import date, datetime, time
 from decimal import Decimal
 
 from sqlalchemy import (
+    Boolean,
     Date,
     DateTime,
     ForeignKey,
@@ -12,8 +13,11 @@ from sqlalchemy import (
     Text,
     Time,
     UniqueConstraint,
+    false,
     func,
 )
+
+
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 
@@ -61,6 +65,9 @@ class Trip(Base):
     share_token: Mapped[str | None] = mapped_column(
         String(64), unique=True, index=True
     )
+    # 公開到探索：打開之後，首頁「其他人的路線」會出現這個行程。
+    # 預設不公開（false），要自己打開；而且要先有分享連結，探索的卡片才連得過去
+    is_public: Mapped[bool] = mapped_column(Boolean, server_default=false())
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now()
     )

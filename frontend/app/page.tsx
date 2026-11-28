@@ -5,6 +5,7 @@ import Link from "next/link";
 import { useEffect, useState } from "react";
 import toast from "react-hot-toast";
 import AttractionCard from "@/app/components/AttractionCard";
+import ExploreSection from "@/app/components/ExploreSection";
 import HomeHero from "./components/HomeHero";
 
 import {
@@ -184,6 +185,9 @@ export default function Home() {
           </div>
         </section>
       )}
+
+      {/* 最下面：其他人公開的路線 */}
+      <ExploreSection />
     </main>
   );
 }

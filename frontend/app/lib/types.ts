@@ -34,6 +34,7 @@ export type Trip = {
   start_date: string | null; // 例如 "2026-12-20"，沒填就是 null
   created_at: string;
   share_token: string | null; // 有分享才有：分享連結裡的那串亂碼
+  is_public: boolean; // 有沒有公開到探索
 };
 
 // 後端 TripCreateOut：建立行程時回的資料。沒登入建立的，會多一把鑰匙
@@ -110,4 +111,15 @@ export type SharedTrip = {
   days: number;
   start_date: string | null;
   items: ItineraryItem[]; // 每一天的每一站
+};
+
+// 後端 GET /api/explore 回傳的一張卡片（schemas/share.py 的 ExploreTripOut）：
+// 首頁「其他人的路線」。跟分享頁一樣，沒有行程編號
+export type ExploreTrip = {
+  share_token: string; // 點卡片用這串打開分享頁
+  title: string;
+  days: number;
+  start_date: string | null;
+  stop_count: number; // 總共幾站
+  stops: { day_index: number; name: string }[]; // 前幾站，照順序
 };

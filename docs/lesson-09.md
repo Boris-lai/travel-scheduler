@@ -1,7 +1,7 @@
 # 第 9 課：畫面美化（路線圖風格）
 
-> **狀態**：第 1 段（站牌和路線色）✅ ／ 第 2 段（首頁）✅ ／ 第 3 段（景點照片）✅ ／ 插曲（搜尋比對）✅ ／ 第 4 段上（路線）✅ ／ 第 4 段中（站牌樣式）✅ ／ 第 4 段下（時間選單、景點池照片）✅ ／ 第 5 段上（通知、彩帶）✅ ／ 第 5 段下（動畫）✅ ／ 第 6 段（導覽）✅ ／ 第 7 段（探索）⏳
-> **日期**：2026-11-21 ～
+> **狀態**：第 1 段（站牌和路線色）✅ ／ 第 2 段（首頁）✅ ／ 第 3 段（景點照片）✅ ／ 插曲（搜尋比對）✅ ／ 第 4 段上（路線）✅ ／ 第 4 段中（站牌樣式）✅ ／ 第 4 段下（時間選單、景點池照片）✅ ／ 第 5 段上（通知、彩帶）✅ ／ 第 5 段下（動畫）✅ ／ 第 6 段（導覽）✅ ／ 第 7 段上（探索後端）✅ ／ 第 7 段下（探索前端）✅　**第 9 課全部完成**
+> **日期**：2026-11-21 ～ 2026-11-28
 > **對照原專案**：`frontend/app/globals.css`、`frontend/app/layout.tsx`、`frontend/app/components/layout/`、`frontend/app/components/home/`、`frontend/app/components/ui/`
 
 ---
@@ -47,7 +47,7 @@
 | 4 | 編輯頁變成路線圖，拆成上中下：上＝每日行程變成路線（交通方式畫在線上、地圖用路線色、分享頁一起改）；中＝編輯頁其他部分、我的行程、登入頁換成站牌樣式；下＝自訂時間選單、景點池加照片 | — |
 | 5 | 回饋，拆成上下：上＝通知、存檔彩帶（用路線色）；下＝進場、離場動畫 | `react-hot-toast`、`canvas-confetti`、`motion` |
 | 6 | 導覽：第一次進編輯頁自己跳出來的「乘車指南」，之後隨時按按鈕再看 | `driver.js` |
-| 7 | 探索：「公開到探索」的開關（預設不公開），首頁顯示「其他人的路線」 | — |
+| 7 | 探索，拆成上下：上＝後端（「公開到探索」的開關，預設不公開；探索 API）；下＝前端（分享區的開關、首頁「其他人的路線」） | Alembic 的 `server_default` |
 
 每一段改完，那幾頁就換成新風格；還沒輪到的頁面會先維持原本的藍色按鈕，到它那一段再換。
 
@@ -5423,3 +5423,971 @@ frontend/
   - 手機寬度（390px）5 站的看板都在畫面裡，不會左右捲。
   - 開「減少動態效果」沒有淡入淡出。
 - **教材修正**：原本寫「按 `Esc` 關掉後，焦點回到『乘車指南』按鈕」，只有在第 1 站直接按 `Esc` 才會這樣。換過一站（鍵盤、滑鼠都一樣）再關掉，焦點會跑到整頁上。這是 driver.js 本身的做法：每換一站，它就記下「現在焦點在誰身上」，關掉時還給它；換站時看板會重畫，原本有焦點的 ✕ 被拿掉，記到的就變成整頁。已經把前面那兩句改掉了。
+
+---
+
+## 第 7 段：探索
+
+首頁多一區「其他人的路線」：大家**自己決定公開**的行程，點進去就是分享頁（只能看）。
+
+拆成上下：
+
+| | 做什麼 |
+|---|---|
+| **上** | 後端：行程多一個「公開到探索」的開關（預設不公開），加一支給首頁用的探索 API |
+| 下 | 前端：分享區加開關，首頁加「其他人的路線」 |
+
+## 第 7 段上：後端（公開開關、探索 API）
+
+### 開始前的測試結果（2026-11-27）
+
+我先在另一份複製的後端和資料庫（`pretest15`）測過，用 curl 打 API：
+
+| 誰 | 做什麼 | 結果 |
+|---|---|---|
+| 沒登入 | 看探索（還沒有人公開） | `200`，`[]` |
+| 小明 | 還沒分享的行程，打開公開 | `400`「先產生分享連結，才能公開到探索」 |
+| 小明 | 已經分享的京都三日遊，打開公開 | `200`，`{"is_public": true}` |
+| 沒登入 | 看探索 | 京都三日遊：3 天、12/20 出發、總共 5 站，列出前 4 站的名字和第幾天。**沒有**行程編號、主人 |
+| 沒登入 | 改京都三日遊的開關 | `401`「請先登入」 |
+| 小明 | 改測試二號的行程 | `403`「這不是你的行程」 |
+| 小明 | 送 `{"is_public": "maybe"}` | `422` |
+| 小明 | 一站都還沒排的行程，分享＋公開 | `200`，但探索裡**沒有**它 |
+| 沒登入 | 匿名行程帶鑰匙：分享、公開、關掉 | 分享 `200`；公開 `403`「登入之後才能公開到探索」；關掉 `200` |
+| 小明 | 京都三日遊停止分享 | `204`；`is_public` 跟著變 `false`，探索裡沒有它了 |
+| 小明 | 再分享一次 | 新的連結，但 `is_public` 還是 `false`：**不會自己跑回探索** |
+| 小明 | 公開 7 個有排景點的行程 | 探索只給 **6** 個，新的在前面；排在第 2 天的站，`day_index` 是 2 |
+| 小明 | 看「我的行程」、單一行程 | 每個行程都多了 `is_public` |
+
+**遷移檔**：舊的 4 個行程都自動變成 `false`；`downgrade` 退回、再 `upgrade`，都成功。
+
+**對照實驗**：欄位**不給資料庫預設值**（或只寫 Python 的 `default=False`），`upgrade` 會失敗：`NotNullViolation: column "is_public" of relation "trips" contains null values`。版本還停在上一版，一個欄位都沒加。
+
+### 1. 學到的觀念
+
+#### 分享和公開，是兩件事
+
+用店門口的**布告欄**來想：
+
+| | 分享連結（第 8 課） | 公開到探索（這一段） |
+|---|---|---|
+| 像什麼 | 把照片**私訊**給朋友 | 把照片**貼到店門口的布告欄** |
+| 誰看得到 | 你把連結傳給誰，誰就看得到 | 所有打開首頁的人 |
+| 要怎麼看 | 要有連結 | 不用連結，首頁就有 |
+
+原專案把這兩件事綁在一起：`is_public` **預設就是公開**，而且沒有開關。只要按過「產生分享連結」，行程就會出現在首頁；原專案也沒有「停止分享」，所以除了刪掉行程，沒辦法收回來。想傳給旅伴看的行程，就這樣被所有人看到了。
+
+我們分開問：**預設不公開**，要主人自己打開開關，才會貼上布告欄。
+
+#### 貼上布告欄的三道關
+
+| 關卡 | 為什麼 |
+|---|---|
+| 要先有分享連結 | 探索的卡片點下去是分享頁，沒有連結就點不進去 |
+| 要登入 | 放在首頁給所有人看的東西，要有人負責。沒登入建立的行程（第 8 課的匿名行程）不能公開 |
+| 至少排了一站 | 空的路線貼上去沒有意義 |
+
+還有一條規則：**停止分享，就一起從布告欄收回來**（`is_public` 改成 `false`）。之後再分享一次，也**不會**自己貼回去，要再打開一次開關。主人當初同意的是那一次，不能替他決定下一次。
+
+#### 已經有資料的表，加「不能空」的欄位
+
+```python
+is_public: Mapped[bool] = mapped_column(Boolean, server_default=false())
+```
+
+- `Mapped[bool]`（不是 `bool | None`）：這一欄**不能空**，每個行程都要是 `true` 或 `false`。
+- `server_default=false()`：告訴**資料庫**「沒說的話，就填 `false`」。加欄位的時候，資料庫就用它把舊的行程全部填好。
+
+沒寫 `server_default` 會怎樣（測過）：資料庫要加一個不能空的欄位，可是舊的 4 個行程不知道要填什麼，**整個 migration 被擋下來**，一個欄位都沒加。資料庫不會「先加上去、舊的留空」。
+
+只寫 `default=False` 也不行：那是 **Python 這邊**建立新行程時才會填的，Alembic 產生的遷移檔裡不會有它，資料庫不知道。
+
+#### 探索 API 的查詢
+
+這是**兩行，各做各的**，不是接在一起的一行：
+
+```python
+# 第 1 行：做一張問題卡「這個行程至少有一站嗎？」，取名叫 has_stop。最後是 .exists()
+has_stop = select(ItineraryItem.id).where(ItineraryItem.trip_id == Trip.id).exists()
+
+# 第 2 行：另外一行。從 select(Trip) 開始，把行程一個一個拿出來，留下三個條件都成立的
+stmt = (
+    select(Trip)
+    .where(Trip.is_public.is_(True), Trip.share_token.is_not(None), has_stop)
+    .order_by(Trip.id.desc())
+    .limit(EXPLORE_LIMIT)
+)
+```
+
+（步驟 73 裡 `.where(...)` 的三個條件是分三行寫，意思一樣。）
+
+**第 1 行**
+
+`exists()`：「`itinerary_items` 裡**找得到**這個行程的任何一列」，就是至少排了一站。SQL 是 `EXISTS (SELECT ...)`。
+
+- `has_stop` **不是** `True`／`False`，是一個**還沒問的問題**（Python 印出來是 `Exists`）。真正去問的是資料庫：它一列一列看 `trips` 時，每個行程都問一次。`ItineraryItem.trip_id == Trip.id` 裡的 `Trip.id`，就是「現在正在看的那個行程」。所以它單獨拿出來沒辦法用，要放進 `select(Trip)` 的 `where` 裡。
+- 先取名字、再放進 `where`，只是為了好讀，不是語法規定。直接把整串塞進 `where` 也可以，產生的 SQL 一模一樣（比對過），只是 `where` 裡面又有一個 `where`，比較難看懂。
+- `has_stop` 不能在自己那一行裡用自己：Python 先算 `=` 右邊，再放進左邊，右邊用到 `has_stop` 時它還不存在（測過：`UnboundLocalError`，見常見踩雷）。
+
+**第 2 行**
+
+- `where` 裡用逗號隔開，就是「**而且**」：三個都要成立。分開接也一樣：`select(Trip).where(A).where(B).where(has_stop)` 產生的 SQL 一模一樣（比對過）。
+- 開頭的 `select(...)` 決定**拿什麼回來**：要的是行程（一張卡片一個行程），所以是 `select(Trip)`。寫成 `select(ItineraryItem.id)`，拿回來的是「站」的編號；如果又把 `ItineraryItem.trip_id == Trip.id` 在外面寫一次，`has_stop` 裡面的兩張表都被當成外面那兩張，SQLAlchemy 直接報錯（測過，見常見踩雷）。
+- `.is_(True)` 會變成 SQL 的 `IS true`。不寫成 `== True`，是因為 Python 的檢查工具會說「不要拿東西跟 True 比」。
+- `share_token.is_not(None)`：停止分享時已經把 `is_public` 改掉了，這裡**再擋一次**。兩道保險，哪天有人忘了改其中一邊，壞連結也不會出現在首頁。
+- `share_token.is_not(None)` 的意思是「`share_token` **不是空的**」，也就是有分享連結。會變成 SQL 的 `IS NOT NULL`。SQL 的「空」（`NULL`）不能用 `=`、`!=` 比：`share_token != NULL` 的結果是「不知道」，一筆都撈不到，所以要寫 `IS NOT NULL`。
+- 大寫、小寫不一樣：查詢裡的 `Trip.share_token.is_not(None)`，大寫 `Trip` 是**整張表**，這是一個條件，翻成 SQL 交給資料庫篩；`set_public` 裡的 `trip.share_token is None`，小寫 `trip` 是**已經拿出來的那一個行程**，Python 直接看它是不是空的。
+
+最後 `.order_by(Trip.id.desc()).limit(6)`：新的在前面，最多 6 個。
+
+回給首頁的卡片（`ExploreTripOut`）跟分享頁一樣，**只放需要的**：名字、天數、出發日、總共幾站、前 4 站。沒有行程編號、沒有主人是誰。
+
+### 2. 實作步驟
+
+這一段**只改後端**：改 4 個檔，加上用 Alembic 加一個欄位。
+
+#### 步驟 69：`models.py` 的 `Trip` 加 `is_public`
+
+**① 最上面的 import** 多兩個：`Boolean`（放最前面）、`false`（放在 `func` 上面）：
+
+```python
+from sqlalchemy import (
+    Boolean,
+    Date,
+    DateTime,
+    ForeignKey,
+    ForeignKeyConstraint,
+    Integer,
+    Numeric,
+    String,
+    Text,
+    Time,
+    UniqueConstraint,
+    false,
+    func,
+)
+```
+
+**② `Trip`**：`share_token` 那三行的**下面**、`created_at` 的**上面**加：
+
+```python
+    # 公開到探索：打開之後，首頁「其他人的路線」會出現這個行程。
+    # 預設不公開（false），要自己打開；而且要先有分享連結，探索的卡片才連得過去
+    is_public: Mapped[bool] = mapped_column(Boolean, server_default=false())
+```
+
+`false` 是小寫，是 SQLAlchemy 的函式，產生 SQL 的 `false`。不是 Python 的 `False`。
+
+#### 步驟 70：用 Alembic 加欄位
+
+```
+cd ~/Desktop/travel-scheduler/backend
+uv run alembic revision --autogenerate -m "add is_public to trips"
+```
+
+打開剛產生的遷移檔（`alembic/versions/……_add_is_public_to_trips.py`），確認 `upgrade()` 裡是這一行，**有** `server_default=sa.text('false')`：
+
+```python
+    op.add_column('trips', sa.Column('is_public', sa.Boolean(), server_default=sa.text('false'), nullable=False))
+```
+
+確認沒問題就套用：
+
+```
+uv run alembic upgrade head
+```
+
+最後一行應該是 `Running upgrade dc5ba92ae679 -> ……, add is_public to trips`。
+
+#### 步驟 71：`schemas/trip.py` 的 `TripOut` 加一行
+
+`share_token` 那一行的**下面**加上：
+
+```python
+    is_public: bool  # 有沒有公開到探索
+```
+
+下一段的開關要知道「現在是開還是關」。`TripOut` 只回給主人，`TripCreateOut` 也會跟著多這一欄。
+
+#### 步驟 72：`schemas/share.py` 最下面加三個
+
+```python
+
+
+# 點餐單＋出餐單：公開到探索的開關。送來要改成什麼，回去就是改好的樣子
+class PublicSetting(BaseModel):
+    is_public: bool
+
+
+# 探索卡片上的一站：只要名字，和它在第幾天（決定圓點的路線色）
+class ExploreStop(BaseModel):
+    day_index: int
+    name: str
+
+
+# 出餐單：首頁「其他人的路線」的一張卡片。
+# 跟分享頁一樣，不放行程編號和主人；點卡片用 share_token 打開分享頁
+class ExploreTripOut(BaseModel):
+    share_token: str
+    title: str
+    days: int
+    start_date: date | None
+    stop_count: int  # 總共幾站
+    stops: list[ExploreStop]  # 前幾站，照順序
+```
+
+`date` 和 `BaseModel` 檔案最上面已經 import 過了，不用再加。
+
+#### 步驟 73：`router/share.py` 整個換掉
+
+```python
+import secrets
+
+from fastapi import APIRouter, Depends, HTTPException
+from sqlalchemy import select
+from sqlalchemy.orm import Session
+
+from core.database import get_db
+from core.dependencies import get_editable_trip
+from models import ItineraryItem, Trip
+from schemas.share import ExploreTripOut, PublicSetting, SharedTripOut, ShareOut
+
+router = APIRouter()
+
+EXPLORE_LIMIT = 6  # 首頁最多放幾個行程
+PREVIEW_STOPS = 4  # 每張卡片最多列幾站
+
+
+@router.post("/api/trips/{trip_id}/share", response_model=ShareOut)
+def share_trip(
+    trip: Trip = Depends(get_editable_trip),  # 能編輯這個行程的人才能分享（原專案漏了這一關）
+    db: Session = Depends(get_db),
+):
+    """產生分享連結"""
+    if trip.share_token is None:
+        trip.share_token = secrets.token_urlsafe(16)
+        db.commit()
+    # 已經分享過：回同一串，之前傳出去的連結繼續有效
+    return {"share_token": trip.share_token}
+
+
+@router.delete("/api/trips/{trip_id}/share", status_code=204)
+def stop_sharing(
+    trip: Trip = Depends(get_editable_trip), db: Session = Depends(get_db)
+):
+    """停止分享：亂碼清掉，傳出去的連結就打不開了"""
+    trip.share_token = None
+    # 探索的卡片是連到分享頁的，連結沒了，也要從探索收回。
+    # 之後再分享，也不會自己又跑回探索：要再打開一次開關
+    trip.is_public = False
+    db.commit()
+
+
+@router.put("/api/trips/{trip_id}/public", response_model=PublicSetting)
+def set_public(
+    payload: PublicSetting,
+    trip: Trip = Depends(get_editable_trip),
+    db: Session = Depends(get_db),
+):
+    """公開到探索的開關：打開、關掉都走這裡"""
+    if payload.is_public:
+        # 探索的卡片要連到分享頁，所以要先有分享連結
+        if trip.share_token is None:
+            raise HTTPException(status_code=400, detail="先產生分享連結，才能公開到探索")
+        # 放在首頁給所有人看的東西，要有人負責：沒登入建立的行程不能公開
+        if trip.user_id is None:
+            raise HTTPException(status_code=403, detail="登入之後才能公開到探索")
+    trip.is_public = payload.is_public
+    db.commit()
+    return {"is_public": trip.is_public}
+
+
+@router.get("/api/share/{share_token}", response_model=SharedTripOut)
+def get_shared_trip(share_token: str, db: Session = Depends(get_db)):
+    """看分享的行程：不用登入、不用鑰匙，有連結就能看，但只能看"""
+    trip = db.scalar(select(Trip).where(Trip.share_token == share_token))
+    if trip is None:
+        raise HTTPException(status_code=404, detail="找不到這個分享，可能已經停止分享了")
+
+    stmt = (
+        select(ItineraryItem)
+        .where(ItineraryItem.trip_id == trip.id)
+        .order_by(ItineraryItem.day_index, ItineraryItem.position)
+    )
+    return {
+        "title": trip.title,
+        "days": trip.days,
+        "start_date": trip.start_date,
+        "items": db.scalars(stmt).all(),
+    }
+
+
+@router.get("/api/explore", response_model=list[ExploreTripOut])
+def list_explore(db: Session = Depends(get_db)):
+    """首頁「其他人的路線」：不用登入。只拿公開、還在分享、至少排了一站的行程，新的在前面"""
+    # 「這個行程至少有一站」：itinerary_items 裡找得到這個行程的任何一列
+    has_stop = select(ItineraryItem.id).where(ItineraryItem.trip_id == Trip.id).exists()
+    stmt = (
+        select(Trip)
+        .where(
+            Trip.is_public.is_(True),
+            Trip.share_token.is_not(None),  # 停止分享時已經收回了，這裡再擋一次
+            has_stop,
+        )
+        .order_by(Trip.id.desc())
+        .limit(EXPLORE_LIMIT)
+    )
+
+    cards = []
+    for trip in db.scalars(stmt).all():
+        # 這個行程的每一站，照第幾天、第幾站排好（最多 6 個行程，就是最多再查 6 次）
+        items = db.scalars(
+            select(ItineraryItem)
+            .where(ItineraryItem.trip_id == trip.id)
+            .order_by(ItineraryItem.day_index, ItineraryItem.position)
+        ).all()
+        cards.append(
+            {
+                "share_token": trip.share_token,
+                "title": trip.title,
+                "days": trip.days,
+                "start_date": trip.start_date,
+                "stop_count": len(items),
+                "stops": [
+                    {"day_index": item.day_index, "name": item.destination.place_name}
+                    for item in items[:PREVIEW_STOPS]
+                ],
+            }
+        )
+    return cards
+```
+
+跟原本比，改了四個地方：
+
+- **import**：`schemas.share` 多拿 `ExploreTripOut`、`PublicSetting`。
+- **`stop_sharing`**：多一行 `trip.is_public = False`。
+- **新的 `set_public`**（`PUT /api/trips/{id}/public`）：先過 `get_editable_trip`（是不是主人，第 8 課的那一關），要打開時再檢查兩道關。用 `PUT`，意思是「**設定成**這樣」：送 `true` 兩次，結果還是 `true`。
+- **新的 `list_explore`**（`GET /api/explore`）：不用登入。
+  - `items[:PREVIEW_STOPS]`：只拿前 4 站。`len(items)` 是總共幾站，下一段的卡片會寫「還有 1 站」。
+  - 每個行程再查一次它的每一站：6 個行程就多查 6 次。行程很多的話可以一次查完再分，但最多 6 個，這樣寫比較好懂。
+
+存檔之後，uvicorn 會自己重開。
+
+#### 步驟 74：用 `/docs` 測後端
+
+確認網站右上角是「哈囉，小明」，打開 http://localhost:8000/docs ：
+
+1. `GET /api/explore` → `200`，`[]`（還沒有人公開）。
+2. `PUT /api/trips/{trip_id}/public`，`trip_id` 填 `1`，Request body 填 `{"is_public": true}` → `400`「先產生分享連結，才能公開到探索」。
+3. `POST /api/trips/{trip_id}/share`，`trip_id` 填 `1` → `200`。
+4. 再跑一次第 2 點 → `200`，`{"is_public": true}`。
+5. `GET /api/explore` → 一張卡片：`title` 是京都三日遊、`stop_count` 是 5、`stops` 有 4 站，每一站有 `day_index` 和 `name`。**沒有** `id`。
+6. `GET /api/trips/{trip_id}`，`trip_id` 填 `1` → 最後一欄是 `"is_public": true`。
+7. `DELETE /api/trips/{trip_id}/share`，`trip_id` 填 `1` → `204`。再跑一次第 5 點 → `[]`；再跑一次第 6 點 → `share_token` 是 `null`、`is_public` 是 `false`。
+8. 再跑一次第 3 點（重新分享），再跑一次第 6 點 → `is_public` **還是 `false`**，不會自己跑回探索。
+
+測完京都三日遊留在「分享中、不公開」就好，下一段會用到。
+
+### 3. 這一段結束後的資料夾
+
+```
+backend/
+├── models.py                  ← 改：Trip 多了 is_public
+├── alembic/versions/
+│   └── ……_add_is_public_to_trips.py  ← 新增（Alembic 產生的）
+├── schemas/
+│   ├── trip.py                ← 改：TripOut 多了 is_public
+│   └── share.py               ← 改：多了 PublicSetting、ExploreStop、ExploreTripOut
+└── router/
+    └── share.py               ← 整個換掉：停止分享一起收回、公開開關、探索
+```
+
+### 4. 跟原專案對照
+
+| 項目 | 原專案 | 我們 |
+|---|---|---|
+| 預設 | `is_public` 預設 `1`（公開），**沒有開關** | 預設不公開，主人自己打開 |
+| 什麼時候出現在首頁 | 按過「產生分享連結」就會 | 有分享連結、有登入、至少一站，**而且**主人打開開關 |
+| 收回來 | 沒有「停止分享」，只能刪掉行程 | 關掉開關；或停止分享，一起收回 |
+| 再分享一次 | （沒有停止分享） | 不會自己跑回探索 |
+| 首頁拿到的資料 | `trip_id`、`share_token`、封面照片網址、第一站的 Google 地點 id | 沒有行程編號；名字、天數、出發日、總站數、前 4 站 |
+| 一站都沒排的行程 | 也會出現（顯示預設的封面圖） | 不出現 |
+| 最多幾個 | 6 個，新的在前面 | 一樣 |
+
+### 5. 常見踩雷
+
+| 症狀 | 原因 | 解法 |
+|---|---|---|
+| `uv run alembic ...` 之前，uvicorn 就印 `NameError: name 'false' is not defined`（或 `Boolean`） | 步驟 69 的 import 少了 | 對照步驟 69 ① |
+| `upgrade` 失敗：`NotNullViolation ... contains null values` | 少了 `server_default=false()`（測過） | 補上；把剛產生的那個遷移檔**刪掉**，再跑一次步驟 70 |
+| `/docs` 打 `GET /api/trips/1` 回 `500`，uvicorn 印 `column trips.is_public does not exist` | 遷移檔產生了，還沒 `upgrade` | `uv run alembic upgrade head` |
+| `PUT .../public` 一直 `401` | 網站沒登入，`/docs` 沒有手環可以帶 | 先在 http://localhost:3000 登入小明 |
+| `PUT .../public` 回 `422`，`JSON decode error` | body 寫成 Python 的 `True` | JSON 是小寫的 `true` |
+| 探索一直是 `[]` | 行程沒分享、沒有站、或公開之後又停止分享 | 照步驟 74 的順序：先分享，再公開 |
+| 打 `/api/explore` 回 `500`，uvicorn 印 `returned no FROM clauses due to auto-correlation` | 查行程那一段開頭寫成 `select(ItineraryItem...)`，或把 `ItineraryItem.trip_id == Trip.id` 在外面又寫一次（測過） | 開頭是 `select(Trip)`；`trip_id == Trip.id` 只寫在 `has_stop` 裡。對照步驟 73 |
+| 打 `/api/explore` 回 `500`，uvicorn 印 `UnboundLocalError: cannot access local variable 'has_stop'` | `has_stop = ...` 那一行裡又用到 `has_stop`（把兩行接成一行了，測過） | 分成兩行：`has_stop = ...exists()`，下一行 `stmt = (select(Trip).where(..., has_stop) ...)`。對照步驟 73 |
+
+### 📌 這一段的 3 個重點
+
+1. **分享 ≠ 公開**：放到所有人都看得到的地方，要主人自己打開（預設不公開）。停止分享就一起收回，再分享也不會自己貼回去。
+2. **公開有三道關**：有分享連結、有登入、至少排了一站。探索 API 只回卡片需要的東西，沒有行程編號和主人。
+3. **已經有資料的表，加「不能空」的欄位，要給資料庫預設值**（`server_default`）。不然資料庫不知道舊的那幾列要填什麼，整個 migration 會被擋下來。
+
+### 6. 小測驗
+
+（提示：每題都可以用「如果不這樣做，會發生什麼壞事？」來想。）
+
+1. 為什麼不像原專案一樣，按了「產生分享連結」就順便公開？
+2. 探索的查詢已經有 `share_token.is_not(None)`，停止分享的行程本來就不會出現。那 `stop_sharing` 為什麼還要多寫 `trip.is_public = False`？
+3. 步驟 69 如果少了 `server_default=false()`，`upgrade` 會怎樣？舊的 4 個行程會變成什麼？
+4. 探索 API 為什麼不回行程編號 `id`？
+
+<details>
+<summary>點開看解答</summary>
+
+1. 分享是「傳給特定的人」，公開是「貼在首頁給所有人看」。主人按「產生分享連結」時，只想到要傳給旅伴，不知道會被貼到首頁。原專案就是這樣：而且沒有開關、沒有停止分享，除了刪掉行程收不回來。放給所有人看的東西，要主人自己打開。
+2. 為了**之後再分享**的時候。如果只清掉 `share_token`，`is_public` 還是 `true`，主人哪天再按一次「產生分享連結」，行程就自己跑回首頁了，可是主人可能早就不想公開了。順便改成 `false`，再分享也要重新打開開關。
+3. `upgrade` 失敗（`NotNullViolation`），**整個 migration 被擋下來**：欄位沒加上去，舊的 4 個行程什麼都沒變，版本還停在上一版（測過）。資料庫不會「先加上去、舊的留空」，因為這一欄說好了不能空。
+4. 首頁用不到：點卡片是用 `share_token` 打開分享頁。給了編號，別人就知道「總共大概有幾個行程」，還可以拿去試 `/api/trips/{id}`。雖然 `get_editable_trip` 會擋下來，但用不到的東西就不要給，跟分享頁的 `SharedTripOut` 一樣。
+
+</details>
+
+#### 你的實作紀錄（2026-11-28）
+
+- 4 個檔都正確：`schemas/trip.py`、`schemas/share.py` 跟教材一字不差；`router/share.py` 只有兩行太長、編輯器幫你折成兩行，意思一樣；`models.py` 在 import 的 `)` 下面多了兩個空行，不影響。
+- 遷移檔 `eb686bfa04ce_add_is_public_to_trips.py`：`server_default=sa.text('false')`、`nullable=False` 都有，接在 `dc5ba92ae679` 後面。你的資料庫已經升到這一版，舊的 4 個行程都是 `false`。
+- 步驟 74 做完的狀態也對：京都三日遊「分享中、不公開」，`/api/explore` 是 `[]`。
+- 把你的後端複製一份，接一個還沒加欄位的測試資料庫（`pretest16`），用**你的遷移檔**加欄位，再跑一次開始前的 curl 測試，全部一樣：
+  - 沒分享就公開 `400`；沒登入 `401`；別人的行程 `403`；`"maybe"` 是 `422`；匿名行程公開 `403`、關掉 `200`。
+  - 一站都沒排的行程公開了，探索裡也沒有它。
+  - 停止分享就從探索收回；再分享，`is_public` 還是 `false`。
+  - 公開 7 個行程，探索只給 6 個、新的在前面；卡片裡沒有 `id`。
+- 你的遷移檔 `downgrade` 退回、再 `upgrade`，都成功。
+
+---
+
+## 第 7 段下：前端（公開開關、其他人的路線）
+
+### 開始前的測試結果（2026-11-28）
+
+我先在另一份複製的前後端和資料庫（`pretest16`，後端用的是**你 7 上打的程式碼**）測過，用 Chrome 自動操作畫面，桌機 1280 寬、手機 390 寬：
+
+| 測試 | 結果 |
+|---|---|
+| 還沒有人公開，沒登入打開首頁 | 最下面「其他人的路線」，寫「還沒有人公開路線。在行程的編輯頁勾『公開到探索』……」 |
+| 編輯頁的分享區 | 連結下面多一行：☐ **公開到探索**　首頁「其他人的路線」會出現這個行程，所有人都看得到 |
+| 勾起來 | 勾勾打勾，資料庫 `is_public` 變 `true`，**沒有**跳通知 |
+| 用導覽列回首頁 | 有這個行程的卡片：名字、天數、出發日，前 4 站，「還有 1 站」 |
+| 卡片上的小路線 | 第 1 天的站是紅圈、第 2 天藍圈；同一天的站用線連起來，**換天的地方斷開** |
+| 很長的行程名稱 | 截掉，後面是「…」 |
+| 點卡片 | 打開那個行程的分享頁（只能看） |
+| 取消勾選，回首頁 | 卡片不見了 |
+| 公開中按「停止分享」 | 確認視窗多一句「也會從首頁的『其他人的路線』收回來」；確定之後，資料庫 `is_public` 變 `false` |
+| 再產生一次分享連結 | 開關**沒有**自己勾起來 |
+| 沒公開時按「停止分享」 | 確認視窗跟以前一樣，不提探索 |
+| 後端回錯誤（故意讓它回 400） | 跳紅色通知，勾勾還是沒勾 |
+| 沒登入的匿名行程 | 開關是灰的、按不了，寫「登入之後才能公開」 |
+| 公開 8 個行程 | 首頁最多 6 張，新的在前面；桌機一排 3 張 |
+| 手機寬度 | 首頁卡片一排 1 張，不會左右捲；編輯頁分享區的開關自己換行 |
+| 主控台 | 沒有錯誤（只有故意讓它回 400 的那一次） |
+
+測的時候修了兩個地方，都寫進下面的程式了：
+
+- **手機會左右捲**：很長的行程名稱把卡片撐到 518px 寬。`<li>` 加 `min-w-0` 就好了（觀念第 4 點）。
+- **站跟站之間的線沒接上**：圓點本來比站名矮，往下推了 4px 去對齊，線就差 4px 接不到下一站。改成圓點和站名一樣高（16px），不用推，線就接上了。
+
+### 1. 學到的觀念
+
+#### 開關：`<label>` 包著 checkbox
+
+```tsx
+<label>
+  <input type="checkbox" checked={trip.is_public} onChange={...} disabled={...} />
+  <span>公開到探索</span>
+</label>
+```
+
+- **`<label>` 包起來**：點「公開到探索」那幾個字也能勾；用鍵盤 Tab 到它、按空白鍵也能勾；螢幕閱讀器會念「公開到探索，核取方塊，未勾選」。
+- **`checked={trip.is_public}`**：勾勾顯示的是**資料庫裡的值**，不是自己用 `useState` 記的。按下去 → `PUT` 送到後端 → 成功就讓這個行程作廢重抓 → 新的 `trip.is_public` 回來，勾勾才變。後端擋下來的話，勾勾就不會變（測過）。
+- **成功不跳通知，出錯才跳**：第 5 段上的規則「看得到的不跳、看不到的才跳、出錯一定跳」。勾勾自己就看得到。
+- **`disabled={!me || ...}`**：沒登入就灰掉，旁邊寫原因。但這只是**方便**：真正擋的是 7 上後端的 `403`。有人用 `/docs`、`curl` 直接打 API，前端管不到（第 8 課學過）。
+
+#### 為什麼回首頁，「其他人的路線」就是新的
+
+`ShareBox` 改完開關，只讓 `["trip", 行程編號]` 作廢，沒有動首頁的 `["explore"]`。回首頁還是看得到新的，是因為小白板（TanStack Query）預設 **`staleTime` 是 0**：資料一拿到就算「舊的」，所以 `ExploreSection` 每次出現在畫面上，都會再問一次後端。
+
+#### 卡片上的小路線圖
+
+跟編輯頁 `RouteRail` 一樣：左邊一欄是**圓點＋往下的線**，右邊是站名。
+
+- 圓點的顏色用 `lineColor(第幾天)`。顏色是算出來的，所以用 `style`（第 1 段學過，Tailwind 的 class 要寫死的字串）。
+- `lineToNext`：**下一站是同一天**才畫線。換天了就是另一條線，中間斷開，像捷運換線一樣。
+- 線是一個寬度 0、只有左邊框的 `<span>`，`flex-1` 把剩下的高度佔滿，就一路接到下一站。
+
+#### `min-w-0`：讓長的字可以被截掉
+
+`truncate` 是「一行放不下就截掉，後面加 …」。但 grid、flex 裡的格子有個預設：**至少要跟裡面的內容一樣寬**。名字很長又不換行，格子就被撐開，`truncate` 根本沒機會截。
+
+測過：手機 390px 寬，一個很長的行程名稱把卡片撐到 518px，整頁可以左右捲。`<li>` 加 `min-w-0`（「格子可以比內容窄」），名字就被截成「京都、奈良、大阪關西三日自由…」。
+
+### 2. 實作步驟
+
+這一段**只改前端**：新增 1 個檔、改 4 個檔。後端在 7 上已經做好了。
+
+#### 步驟 75：`app/lib/types.ts` 改兩個地方
+
+**① `Trip`**：`share_token` 那一行的**下面**加一行：
+
+```ts
+  is_public: boolean; // 有沒有公開到探索
+```
+
+**② 檔案最下面**加：
+
+```ts
+
+// 後端 GET /api/explore 回傳的一張卡片（schemas/share.py 的 ExploreTripOut）：
+// 首頁「其他人的路線」。跟分享頁一樣，沒有行程編號
+export type ExploreTrip = {
+  share_token: string; // 點卡片用這串打開分享頁
+  title: string;
+  days: number;
+  start_date: string | null;
+  stop_count: number; // 總共幾站
+  stops: { day_index: number; name: string }[]; // 前幾站，照順序
+};
+```
+
+`stops` 的型別直接寫在裡面：`{ day_index: number; name: string }[]` 是「一串東西，每一個都有 `day_index` 和 `name`」。只有這裡用到，不用另外取名字。
+
+#### 步驟 76：`app/lib/api.ts` 改兩個地方
+
+**① 最上面的 `import type`**：`DestinationPhoto,` 下面加一行：
+
+```ts
+  ExploreTrip,
+```
+
+**② 檔案最下面**（`getSharedTrip` 的下面）加：
+
+```ts
+
+// 公開到探索的開關：打開（true）或關掉（false）
+export function setTripPublic(tripId: number, isPublic: boolean) {
+  return apiFetch<{ is_public: boolean }>(`/api/trips/${tripId}/public`, {
+    method: "PUT",
+    body: JSON.stringify({ is_public: isPublic }),
+  });
+}
+
+// ---------- 探索 ----------
+
+// 首頁「其他人的路線」：不用登入
+export function listExplore() {
+  return apiFetch<ExploreTrip[]>("/api/explore");
+}
+```
+
+- 前端的參數叫 `isPublic`（JavaScript 習慣），送給後端時要變成 `is_public`（後端 `PublicSetting` 的名字）。
+- `setTripPublic` 的網址是 `/api/trips/{id}/...`，`apiFetch` 會自己帶上匿名行程的鑰匙（第 8 課）。
+
+#### 步驟 77：`app/components/ShareBox.tsx` 整個換掉
+
+```tsx
+"use client";
+
+import { useMutation, useQueryClient } from "@tanstack/react-query";
+import { useState } from "react";
+import toast from "react-hot-toast";
+
+import { setTripPublic, shareTrip, stopSharing } from "@/app/lib/api";
+import type { Trip } from "@/app/lib/types";
+import { useMe } from "@/app/lib/useMe";
+
+// 編輯頁上面的分享區：產生連結、複製、停止分享、公開到探索
+export default function ShareBox({ trip }: { trip: Trip }) {
+  const queryClient = useQueryClient();
+  const [copied, setCopied] = useState(false);
+  const { data: me } = useMe(); // 有登入才能公開到探索
+
+  // 分享的狀態改了：讓這個行程作廢重抓，trip.share_token 才會是新的
+  function refresh() {
+    queryClient.invalidateQueries({ queryKey: ["trip", trip.id] });
+  }
+  const share = useMutation({
+    mutationFn: () => shareTrip(trip.id),
+    onSuccess: refresh,
+  });
+  const stop = useMutation({
+    mutationFn: () => stopSharing(trip.id),
+    onSuccess: refresh,
+  });
+  // 公開到探索的開關。勾勾本身看得到，成功不用跳通知；出錯才跳
+  const setPublic = useMutation({
+    mutationFn: (isPublic: boolean) => setTripPublic(trip.id, isPublic),
+    onSuccess: refresh,
+    onError: (error) => toast.error(error.message),
+  });
+
+  if (!trip.share_token) {
+    return (
+      <div className="flex flex-wrap items-center gap-3 text-sm">
+        <button
+          type="button"
+          onClick={() => share.mutate()}
+          disabled={share.isPending}
+          className="rounded-full border-2 border-ink px-4 py-1 font-bold hover:bg-ink hover:text-white disabled:opacity-50"
+        >
+          {share.isPending ? "產生中…" : "產生分享連結"}
+        </button>
+        {share.isError && (
+          <span className="text-[#E5302F]">{share.error.message}</span>
+        )}
+      </div>
+    );
+  }
+
+  // 行程資料是瀏覽器自己去拿的，這個元件只會在瀏覽器裡畫，所以可以用 window
+  const url = `${window.location.origin}/share/${trip.share_token}`;
+
+  async function copy() {
+    await navigator.clipboard.writeText(url);
+    setCopied(true);
+    setTimeout(() => setCopied(false), 2000); // 2 秒後變回「複製」
+  }
+
+  function handleStop() {
+    // 有公開到探索的話，也要說清楚：首頁那張卡片會一起收回來
+    const message = trip.is_public
+      ? "停止分享之後，傳出去的連結就打不開了，也會從首頁的「其他人的路線」收回來。確定嗎？"
+      : "停止分享之後，傳出去的連結就打不開了。確定嗎？";
+    if (confirm(message)) {
+      stop.mutate();
+    }
+  }
+
+  return (
+    <div className="flex flex-wrap items-center gap-2 rounded-md border border-rule bg-board p-3 text-sm">
+      <span className="font-bold">分享中</span>
+      <input
+        readOnly
+        value={url}
+        onFocus={(e) => e.target.select()}
+        aria-label="分享連結"
+        className="min-w-48 flex-1 rounded-md border border-rule bg-platform px-2 py-1 font-num text-ink-2"
+      />
+      <button
+        type="button"
+        onClick={copy}
+        className="rounded-full bg-ink px-3 py-1 font-bold text-white hover:bg-ink/85"
+      >
+        {copied ? "已複製 ✓" : "複製"}
+      </button>
+      <a
+        href={url}
+        target="_blank"
+        rel="noreferrer"
+        className="font-bold hover:underline"
+      >
+        打開看看
+      </a>
+      <button
+        type="button"
+        onClick={handleStop}
+        disabled={stop.isPending}
+        className="px-2 text-ink-2 hover:text-[#E5302F] disabled:opacity-50"
+      >
+        停止分享
+      </button>
+
+      {/* 公開到探索：預設不公開，要自己勾。basis-full：自己佔一整行，排在連結下面 */}
+      <label className="mt-1 flex basis-full items-start gap-2 border-t border-rule pt-3">
+        <input
+          type="checkbox"
+          checked={trip.is_public}
+          onChange={(e) => setPublic.mutate(e.target.checked)}
+          disabled={!me || setPublic.isPending}
+          className="mt-0.5 h-4 w-4 shrink-0 accent-ink"
+        />
+        <span>
+          <span className="font-bold">公開到探索</span>
+          <span className="ml-2 text-ink-2">
+            {me
+              ? "首頁「其他人的路線」會出現這個行程，所有人都看得到"
+              : "登入之後才能公開"}
+          </span>
+        </span>
+      </label>
+    </div>
+  );
+}
+```
+
+跟原本比，改了五個地方：
+
+- **import** 多三個：`toast`（出錯跳通知）、`setTripPublic`、`useMe`（有沒有登入）。
+- **`const { data: me } = useMe();`**：沒登入時 `me` 是 `null`，還在問的時候是 `undefined`，兩種 `!me` 都是 `true`，開關先灰著。
+- **新的 `setPublic`**：`mutate(true)` 打開、`mutate(false)` 關掉；成功就跟分享、停止分享一樣 `refresh()`。
+- **`handleStop`**：公開中的話，確認視窗多說一句「也會從首頁收回來」。要讓人知道按下去會發生什麼事。
+- **最下面的 `<label>`**：`basis-full` 讓它在 `flex-wrap` 裡自己佔一整行，排在連結下面；`border-t` 上面一條細線隔開。`accent-ink` 把勾勾換成站名藍（`accent-color`，瀏覽器內建的勾勾也能換顏色）。
+
+#### 步驟 78：新增 `app/components/ExploreSection.tsx`
+
+```tsx
+"use client";
+
+import { useQuery } from "@tanstack/react-query";
+import Link from "next/link";
+
+import TripMeta from "@/app/components/TripMeta";
+import { listExplore } from "@/app/lib/api";
+import { lineColor } from "@/app/lib/lineColors";
+import type { ExploreTrip } from "@/app/lib/types";
+
+// 首頁最下面的「其他人的路線」：大家自己公開到探索的行程
+export default function ExploreSection() {
+  const {
+    data: trips,
+    isPending,
+    isError,
+  } = useQuery({
+    queryKey: ["explore"],
+    queryFn: listExplore,
+  });
+
+  return (
+    <section className="mt-12">
+      <div className="mb-4 border-b-2 border-ink pb-3">
+        <h2 className="text-2xl font-black">其他人的路線</h2>
+        <p className="mt-1 text-sm text-ink-2">
+          大家公開到探索的行程，點進去只能看、不能改
+        </p>
+      </div>
+
+      {isPending && <p className="text-ink-2">載入中…</p>}
+      {isError && (
+        <p className="text-ink-2">
+          讀不到其他人的路線：請確認後端（uvicorn）有在跑
+        </p>
+      )}
+      {trips?.length === 0 && (
+        <p className="text-ink-2">
+          還沒有人公開路線。在行程的編輯頁勾「公開到探索」，你的路線就會出現在這裡。
+        </p>
+      )}
+
+      <ul className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
+        {trips?.map((trip) => (
+          // min-w-0：格子可以比裡面的字窄，太長的行程名稱才會被截掉（…），不會把卡片撐出畫面
+          <li key={trip.share_token} className="min-w-0">
+            <ExploreCard trip={trip} />
+          </li>
+        ))}
+      </ul>
+    </section>
+  );
+}
+
+// 一張卡片：行程名稱、天數，加上前幾站的小路線圖。點下去是分享頁
+function ExploreCard({ trip }: { trip: ExploreTrip }) {
+  const more = trip.stop_count - trip.stops.length; // 卡片上沒列出來的站數
+
+  return (
+    <Link
+      href={`/share/${trip.share_token}`}
+      className="group block h-full rounded-md border border-rule bg-board p-5 hover:border-ink"
+    >
+      <h3 className="truncate text-xl font-black group-hover:underline">
+        {trip.title}
+      </h3>
+      <div className="mt-1 text-sm">
+        <TripMeta days={trip.days} startDate={trip.start_date} />
+      </div>
+
+      <ol className="mt-4">
+        {trip.stops.map((stop, index) => {
+          const color = lineColor(stop.day_index);
+          const next = trip.stops[index + 1];
+          // 下一站是同一天，才畫線連過去；換天了就是另一條線，中間斷開
+          const lineToNext = next?.day_index === stop.day_index;
+          return (
+            // 這幾站不會增減、換順序，用第幾個（index）當 key 就可以
+            <li key={index} className="flex gap-3">
+              {/* 小車站＋往下一站的線：編輯頁 RouteRail 的縮小版。
+                  圓點和站名一樣高（16px），線才會一路接到下一站 */}
+              <div className="flex w-4 shrink-0 flex-col items-center self-stretch">
+                <span
+                  style={{ borderColor: color }}
+                  className="h-4 w-4 shrink-0 rounded-full border-[3px] bg-board"
+                />
+                {lineToNext && (
+                  <span
+                    style={{ borderColor: color }}
+                    className="w-0 flex-1 border-l-[3px]"
+                  />
+                )}
+              </div>
+              <span className="min-w-0 truncate pb-3 text-sm leading-4 font-bold">
+                {stop.name}
+              </span>
+            </li>
+          );
+        })}
+      </ol>
+      {more > 0 && (
+        <p className="pl-7 text-sm text-ink-2">
+          還有 <span className="font-num font-bold text-ink">{more}</span> 站
+        </p>
+      )}
+    </Link>
+  );
+}
+```
+
+- **兩個元件放同一個檔**：`ExploreCard` 只有這裡用，沒有 `export`，外面拿不到。
+- `key={trip.share_token}`：每個行程的亂碼都不一樣，可以當 key。
+- 卡片裡的站用 `key={index}`：這幾站只是拿來看，不會增減、換順序，用第幾個就可以。（編輯頁的站可以拖拉，所以用 `item.id`。）
+- 「還有 N 站」的 `pl-7`：圓點那欄 16px（`w-4`）＋ 間距 12px（`gap-3`）＝ 28px（`pl-7`），跟上面的站名對齊。
+
+#### 步驟 79：首頁 `app/page.tsx` 改兩個地方
+
+**① import**：`import AttractionCard ...` 的下面加一行：
+
+```tsx
+import ExploreSection from "@/app/components/ExploreSection";
+```
+
+**② `</main>` 的上面**（搜尋結果那一大段 `{data && (...)}` 的下面）加：
+
+```tsx
+
+      {/* 最下面：其他人公開的路線 */}
+      <ExploreSection />
+```
+
+改完最後幾行長這樣：
+
+```tsx
+          </div>
+        </section>
+      )}
+
+      {/* 最下面：其他人公開的路線 */}
+      <ExploreSection />
+    </main>
+  );
+}
+```
+
+#### 步驟 80：測試
+
+確認前後端都在跑，右上角是「哈囉，小明」。
+
+**① 還沒有人公開**
+
+打開首頁，捲到最下面 → 「其他人的路線」，寫「還沒有人公開路線……」（7 上測完，京都三日遊是「分享中、不公開」）。
+
+**② 打開開關**
+
+1. 打開京都三日遊的編輯頁 → 分享區的連結下面多一行「☐ 公開到探索」。
+2. 勾起來 → 打勾，**沒有**跳通知。
+
+**③ 首頁出現卡片**
+
+1. 按導覽列的「搜尋景點」回首頁，捲到最下面 → 京都三日遊的卡片：3 天、12/20 出發。
+2. 列出第 1 天的 4 站，紅色的圓點用線連起來，下面寫「還有 1 站」（第 2 天的八坂神社）。
+3. 點卡片 → 打開分享頁，只能看。
+
+**④ 沒登入的人也看得到**
+
+開一個無痕視窗，打開 http://localhost:3000 → 捲到最下面，一樣有這張卡片。
+
+**⑤ 關掉開關**
+
+回編輯頁，取消勾選 → 回首頁，卡片不見了，又變成「還沒有人公開路線」。
+
+**⑥ 公開中停止分享**
+
+1. 回編輯頁，再勾一次「公開到探索」。
+2. 按「停止分享」→ 確認視窗多了一句「也會從首頁的『其他人的路線』收回來」→ 按確定。
+3. 首頁沒有卡片了。
+4. 回編輯頁按「產生分享連結」→ 開關**沒有**勾起來。
+
+**⑦ 手機寬度**
+
+開發者工具的手機圖示 → 選一支手機：首頁的卡片一排一張、不會左右捲；編輯頁分享區的開關說明會自己換行。
+
+測完要不要讓京都三日遊留在首頁都可以。
+
+### 3. 這一段結束後的資料夾
+
+```
+frontend/app/
+├── lib/
+│   ├── types.ts                ← 改：Trip 多了 is_public；新增 ExploreTrip
+│   └── api.ts                  ← 改：多了 setTripPublic、listExplore
+├── components/
+│   ├── ShareBox.tsx            ← 整個換掉：多了「公開到探索」開關
+│   └── ExploreSection.tsx      ← 新增：首頁「其他人的路線」
+└── page.tsx                    ← 改：最下面放 ExploreSection
+```
+
+### 4. 跟原專案對照
+
+| 項目 | 原專案 | 我們 |
+|---|---|---|
+| 首頁這一區叫什麼 | 「熱門行程推薦」（其實是最新的 6 個） | 「其他人的路線」 |
+| 怎麼拿資料 | Server Component：前端伺服器直接打 `http://backend:8000` | 瀏覽器用 `useQuery`，經過 `/api` 轉送（跟其他頁一樣） |
+| 卡片 | 第一站的 Google 照片當滿版背景，標籤寫「3 Days」 | 白色站牌，前 4 站的小路線圖（用路線色）；不用問 Google |
+| 公開的開關 | 沒有 | 分享區的勾勾；沒登入是灰的 |
+| 停止分享 | 沒有 | 公開中會多說一句「也會從首頁收回來」 |
+| 還沒有人公開 | 「目前還沒有公開的行程喔！」 | 說明怎麼公開 |
+
+### 5. 常見踩雷
+
+| 症狀 | 原因 | 解法 |
+|---|---|---|
+| 首頁沒有「其他人的路線」 | 少了 `<ExploreSection />` 或它的 import | 對照步驟 79 |
+| 編輯器紅線：`Property 'is_public' does not exist on type 'Trip'` | 步驟 75 ① 少了 | 對照步驟 75 |
+| 開關一直是灰的 | 沒登入（右上角是「登入／註冊」） | 先登入 |
+| 勾了跳紅色通知，Console 有 `404`（`PUT /api/trips/1/public`） | 後端還是舊的：7 上的 `router/share.py` 沒換，或 uvicorn 沒重開 | 對照 7 上步驟 73 |
+| 「其他人的路線」寫「讀不到其他人的路線」 | 後端沒在跑，或 7 上的 `GET /api/explore` 沒做 | 確認 uvicorn，打 http://localhost:8000/api/explore 看看 |
+| 手機寬度首頁可以左右捲 | `<li>` 少了 `min-w-0`（測過：被撐到 518px） | 對照步驟 78 |
+| 卡片上站跟站之間的線差一小截才接到下一站 | 圓點和站名不一樣高（我一開始就是這樣） | 圓點 `h-4 w-4`、站名 `leading-4`，對照步驟 78 |
+
+### 📌 這一段的 3 個重點
+
+1. **開關＝`<label>` 包著 checkbox**，`checked` 用資料庫的值：成功才變、出錯不變；成功不跳通知、出錯才跳。沒登入灰掉只是方便，真正擋的是後端。
+2. **小白板預設 `staleTime` 是 0**：首頁每次出現都會重問「其他人的路線」，所以編輯頁改了開關，不用特別讓首頁的資料作廢。
+3. **grid、flex 裡要 `truncate`，格子要加 `min-w-0`**：不然長的字會把格子撐開，整頁左右捲。
+
+### 6. 小測驗
+
+（提示：每題都可以用「如果不這樣做，會發生什麼壞事？」來想。）
+
+1. 開關的 `checked` 為什麼用 `trip.is_public`，不自己用 `useState` 記「有沒有勾」？
+2. 沒登入的時候開關已經灰掉、按不了了，7 上後端的「登入之後才能公開到探索」（`403`）還需要嗎？
+3. `ShareBox` 改完開關，只讓 `["trip", 行程編號]` 作廢，沒有動 `["explore"]`。為什麼回首頁，「其他人的路線」還是新的？
+4. 卡片的 `<li>` 拿掉 `min-w-0`，手機上會怎樣？為什麼？
+
+<details>
+<summary>點開看解答</summary>
+
+1. 資料庫才是真的。自己記的話，一按就勾起來了，可是後端可能擋下來（例如 `403`、`400`），畫面寫「公開」，其實沒公開。用 `trip.is_public`，要後端存好、重抓回來才變；出錯就不變，再跳紅色通知（測過）。
+2. 需要。前端灰掉只是讓人知道不能按。有人可以不透過網頁，直接用 `/docs`、`curl` 打 `PUT /api/trips/{id}/public`，前端完全管不到，後端才是真的關卡（第 8 課學過）。
+3. 小白板預設 `staleTime` 是 0，資料一拿到就算舊的。`ExploreSection` 每次出現在畫面上，都會再問一次後端，所以拿到的是新的。
+4. 很長的行程名稱會把卡片撐開，整頁可以左右捲（測過：390px 的手機被撐到 518px）。grid 裡的格子預設「至少跟內容一樣寬」，`truncate` 不換行，名字多長格子就多寬。`min-w-0` 讓格子可以比內容窄，`truncate` 才截得掉。
+
+</details>
+
+#### 你的實作紀錄（2026-11-28）
+
+- 5 個檔案（`types.ts`、`api.ts`、`ShareBox.tsx`、`ExploreSection.tsx`、`page.tsx`）跟教材**一字不差**。型別檢查、lint 都通過。
+- 你的開發伺服器（3000）送出來的 CSS 有這一段新用到的 class（`accent-ink`、`basis-full`、`leading-4`、`pl-7`），這次沒有快取的問題。
+- 用無頭瀏覽器打開**你的** 3000，`/api` 轉到測試用的後端和 `pretest16`（不動你的資料：測完你的資料庫還是 4 個行程、0 個公開），開始前的測試全部再跑一次，27 項都通過：
+  - 還沒有人公開時的說明；勾起來不跳通知、資料庫變 `true`。
+  - 首頁卡片：前 4 站、紅藍兩條線、換天斷開、「還有 1 站」、太長的名字截掉；點卡片打開分享頁。
+  - 取消勾選卡片就不見；公開中停止分享，確認視窗多一句、一起收回；再分享不會自己勾。
+  - 後端回錯誤時跳紅色通知、勾勾不變；匿名行程的開關是灰的。
+  - 最多 6 張；手機一排一張、不會左右捲。
+  - 主控台沒有錯誤（測試故意擋掉 Google 地圖產生的錯誤、故意回 400 的那一次不算）。

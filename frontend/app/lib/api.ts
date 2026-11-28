@@ -1,6 +1,7 @@
 import type {
   Destination,
   DestinationPhoto,
+  ExploreTrip,
   ItineraryItem,
   LegEstimate,
   LoginInput,
@@ -245,4 +246,19 @@ export function stopSharing(tripId: number) {
 // 看分享的行程：不用登入、不用鑰匙
 export function getSharedTrip(shareToken: string) {
   return apiFetch<SharedTrip>(`/api/share/${encodeURIComponent(shareToken)}`);
+}
+
+// 公開到探索的開關：打開（true）或關掉（false）
+export function setTripPublic(tripId: number, isPublic: boolean) {
+  return apiFetch<{ is_public: boolean }>(`/api/trips/${tripId}/public`, {
+    method: "PUT",
+    body: JSON.stringify({ is_public: isPublic }),
+  });
+}
+
+// ---------- 探索 ----------
+
+// 首頁「其他人的路線」：不用登入
+export function listExplore() {
+  return apiFetch<ExploreTrip[]>("/api/explore");
 }

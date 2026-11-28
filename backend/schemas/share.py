@@ -16,3 +16,25 @@ class SharedTripOut(BaseModel):
     days: int
     start_date: date | None
     items: list[ItineraryItemOut]  # 每一天的每一站，照第幾天、第幾站排好
+
+
+# 點餐單＋出餐單：公開到探索的開關。送來要改成什麼，回去就是改好的樣子
+class PublicSetting(BaseModel):
+    is_public: bool
+
+
+# 探索卡片上的一站：只要名字，和它在第幾天（決定圓點的路線色）
+class ExploreStop(BaseModel):
+    day_index: int
+    name: str
+
+
+# 出餐單：首頁「其他人的路線」的一張卡片。
+# 跟分享頁一樣，不放行程編號和主人；點卡片用 share_token 打開分享頁
+class ExploreTripOut(BaseModel):
+    share_token: str
+    title: str
+    days: int
+    start_date: date | None
+    stop_count: int  # 總共幾站
+    stops: list[ExploreStop]  # 前幾站，照順序

@@ -2,14 +2,17 @@
 
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
+import toast from "react-hot-toast";
 
-import { shareTrip, stopSharing } from "@/app/lib/api";
+import { setTripPublic, shareTrip, stopSharing } from "@/app/lib/api";
 import type { Trip } from "@/app/lib/types";
+import { useMe } from "@/app/lib/useMe";
 
-// 編輯頁上面的分享區：產生連結、複製、停止分享
+// 編輯頁上面的分享區：產生連結、複製、停止分享、公開到探索
 export default function ShareBox({ trip }: { trip: Trip }) {
   const queryClient = useQueryClient();
   const [copied, setCopied] = useState(false);
+  const { data: me } = useMe(); // 有登入才能公開到探索
 
   // 分享的狀態改了：讓這個行程作廢重抓，trip.share_token 才會是新的
   function refresh() {
@@ -22,6 +25,12 @@ export default function ShareBox({ trip }: { trip: Trip }) {
   const stop = useMutation({
     mutationFn: () => stopSharing(trip.id),
     onSuccess: refresh,
+  });
+  // 公開到探索的開關。勾勾本身看得到，成功不用跳通知；出錯才跳
+  const setPublic = useMutation({
+    mutationFn: (isPublic: boolean) => setTripPublic(trip.id, isPublic),
+    onSuccess: refresh,
+    onError: (error) => toast.error(error.message),
   });
 
   if (!trip.share_token) {
@@ -52,7 +61,11 @@ export default function ShareBox({ trip }: { trip: Trip }) {
   }
 
   function handleStop() {
-    if (confirm("停止分享之後，傳出去的連結就打不開了。確定嗎？")) {
+    // 有公開到探索的話，也要說清楚：首頁那張卡片會一起收回來
+    const message = trip.is_public
+      ? "停止分享之後，傳出去的連結就打不開了，也會從首頁的「其他人的路線」收回來。確定嗎？"
+      : "停止分享之後，傳出去的連結就打不開了。確定嗎？";
+    if (confirm(message)) {
       stop.mutate();
     }
   }
@@ -90,6 +103,25 @@ export default function ShareBox({ trip }: { trip: Trip }) {
       >
         停止分享
       </button>
+
+      {/* 公開到探索：預設不公開，要自己勾。basis-full：自己佔一整行，排在連結下面 */}
+      <label className="mt-1 flex basis-full items-start gap-2 border-t border-rule pt-3">
+        <input
+          type="checkbox"
+          checked={trip.is_public}
+          onChange={(e) => setPublic.mutate(e.target.checked)}
+          disabled={!me || setPublic.isPending}
+          className="mt-0.5 h-4 w-4 shrink-0 accent-ink"
+        />
+        <span>
+          <span className="font-bold">公開到探索</span>
+          <span className="ml-2 text-ink-2">
+            {me
+              ? "首頁「其他人的路線」會出現這個行程，所有人都看得到"
+              : "登入之後才能公開"}
+          </span>
+        </span>
+      </label>
     </div>
   );
 }
