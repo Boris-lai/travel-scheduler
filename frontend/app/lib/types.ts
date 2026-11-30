@@ -21,8 +21,10 @@ export type DestinationPhoto = {
 // 後端 POST /api/search 回傳的樣子（schemas/search.py 的 SearchOut）
 export type SearchResponse = {
   location: string;
-  status: "completed" | "processing";
+  // need_login：沒登入，不能派 AI；limit_reached：今天的 AI 次數用完了
+  status: "completed" | "processing" | "need_login" | "limit_reached";
   task_id: string | null;
+  message: string | null; // 沒派 AI 的原因（need_login、limit_reached 才有）
   destinations: Destination[];
 };
 
