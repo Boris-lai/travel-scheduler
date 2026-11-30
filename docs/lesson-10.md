@@ -1,6 +1,6 @@
 # 第 10 課：部署
 
-> **狀態**：第 1 段（部署前準備：升級 Next.js）✅ ／ 其他段落升級完再一起規劃
+> **狀態**：第 1 段（升級 Next.js）✅ ／ 第 2 段上（程式的保護）✅ ／ 第 2 段下（Google Cloud 的上限）⏳
 > **日期**：2026-11-28 ～
 
 ---
@@ -10,6 +10,23 @@
 功能和畫面到第 9 課都做完了。這一課把網站放到雲端主機上，讓別人用網址就打得開。
 
 開始之前，先做一件準備：**升級 Next.js**。主機要用 Lightsail 還是 EC2、怎麼放上去，升級完再一起決定。
+
+> 2026-11-29 決定：主機用 **Lightsail**（2GB 方案，固定月費、設定少），整個網站用 Docker Compose 放在同一台。部署後當作**求職作品集**，要能長期放著給別人看。（EC2 之後用另一個專案學。）
+
+### 6 段
+
+原則：**先保護好，再放上網路**。
+
+| 段 | 做什麼 | 為什麼排這裡 |
+|---|---|---|
+| 1 | 升級 Next.js | 舊版有漏洞，正式版編譯不過 |
+| 2 | 上線前的保護，拆成上下：上＝程式（AI 搜尋要登入、每天有上限；關掉測試用的後門）；下＝Google Cloud（預算警示、每天用量上限） | 一放上網路，誰都能用，要先防止 Google 帳單爆掉 |
+| 3 | 打包成 Docker：後端、worker、前端各做成映像檔，加上 PostgreSQL、Redis，用 Docker Compose 一起開；開發用的設定換成正式版的（不印 SQL、不自動重開……）；先在 Mac 上跑起來，量記憶體 | 自己電腦上能跑，放到主機上才會順 |
+| 4 | 開 Lightsail 主機、上線：建主機、固定 IP、防火牆、SSH、裝 Docker、把網站跑起來，先用 `http://IP` 打開 | 第一次「別人也看得到」 |
+| 5 | 網域＋HTTPS：買網域、指到主機、自動申請 HTTPS 憑證；金鑰限制只能自己的網域用 | 到這段再買網域就好 |
+| 6 | 作品集收尾：示範帳號、首頁放幾個公開行程、給面試官看的 GitHub README、備份 | 讓面試官打開就能試、看得懂 |
+
+費用：Lightsail 2GB 每月約 12 美元（第 4 段開主機才開始算）；網域一年約 10～15 美元（第 5 段再買）；Google API 有第 2 段的限制，應該很少。
 
 ---
 
@@ -195,3 +212,423 @@ frontend/
 - 用無頭瀏覽器打開**你的** 3000（`/api` 轉到測試用的後端，不動你的資料：前後都是 4 個行程、0 個公開、8 站）：
   - 第 9 課第 7 段（探索、分享區開關、分享頁）27 項全部通過。
   - 第 9 課第 6 段（乘車指南）33 項通過，只有已經知道的「換站後關掉，焦點不會回到按鈕」。
+
+---
+
+## 第 2 段：上線前的保護
+
+放上網路之後，**任何人**都打得開你的網站，也都能直接打你的 API。有些 API 每用一次，Google 就跟你收一次錢。這一段先把門關好，再放上去。
+
+| | 做什麼 |
+|---|---|
+| **上** | 程式：AI 搜尋要登入、每天有上限；關掉第 2 課留下來、測試用的「新增景點」API |
+| 下 | Google Cloud：設預算警示、每個 API 每天的用量上限（萬一程式擋不住，Google 那邊還有最後一道） |
+
+## 第 2 段上：程式的保護
+
+### 開始前的測試結果（2026-11-29）
+
+我先在另一份複製的前後端和資料庫（`pretest16`）測過。測試用的 Redis（第 1 號）沒有 worker 在跑，所以通過三道關的工作只是排在訂單夾裡，**沒有真的花錢**，測完都清掉了。
+
+**API（curl）**
+
+| 誰 | 做什麼 | 結果 |
+|---|---|---|
+| 沒登入 | 搜京都（資料庫有 26 個） | `completed`，跟以前一樣 |
+| 沒登入 | 搜高雄（資料庫沒有） | `need_login`，附上原因；訂單夾**沒有**工作 |
+| 小明 | 搜台南、花蓮、台東 | 都是 `processing`，派了 AI |
+| 小明 | 第 4 次搜宜蘭、第 5 次搜屏東 | `limit_reached`「你今天的 AI 搜尋用完了（每人每天 3 次）」 |
+| — | 看 Redis 的計數 | 小明 5（3 次通過＋2 次被擋）、全站 **3**（小明被擋的那 2 次沒有吃掉全站的）；訂單夾剛好 3 個工作；計數 2 天後自動清掉 |
+| 測試二號 | 全站先改成 10，再搜澎湖 | `limit_reached`「今天整個網站的 AI 搜尋次數用完了」 |
+| 沒登入 | 搜冷卻中的城市 | `completed`：冷卻中本來就不派 AI，不受影響 |
+| 任何人 | `POST /api/destinations` 新增景點 | `405`：這支 API 不在了 |
+
+**畫面（Chrome）**
+
+| 測試 | 結果 |
+|---|---|
+| 沒登入搜高雄 | 搜尋框下面一個深藍左邊線的提醒：「資料庫裡『高雄』的景點還不夠。AI 上網找景點要花錢，登入之後才能用（每人每天 3 次）。**去登入**」 |
+| 按「去登入」→ 登入 → 回首頁再搜高雄 | 「AI 正在背景幫你找」，派了 AI |
+| 再搜兩個新城市，第 4 次 | 「你今天的 AI 搜尋用完了……」，沒有「去登入」 |
+| 搜京都 | 照常顯示 26 個景點，沒有提醒 |
+| 手機寬度 | 提醒會自己換行，不會左右捲 |
+| 主控台 | 沒有錯誤 |
+
+**對照實驗**：登入頁拿掉 `removeQueries` 那一行，登入後回首頁再搜高雄 → 畫面還是舊的「要先登入」，也沒有派 AI（首頁的搜尋結果快取 5 分鐘，第 5 課設的）。所以那一行要加。
+
+### 1. 學到的觀念
+
+#### 會花錢的事，要有門檻
+
+AI 搜一個新城市，要讓 Gemini 讀好幾篇文章，**每個景點**還要再問一次 Google Places（一次就二、三十次）。整個網站最貴的就是它。
+
+用手搖飲店來想：店裡有一台很貴的「現打果汁機」，每按一次都要錢。
+
+| 關卡 | 像什麼 | 為什麼 |
+|---|---|---|
+| 要登入 | 會員才能按 | 路人不能一直按 |
+| 每人每天 3 次 | 每個會員一天最多按 3 次 | 一個人不能一直按 |
+| 全站每天 10 次 | 這台機器一天最多按 10 次 | 註冊帳號不用錢，有人開 100 個帳號，「每人 3 次」就擋不住了。全站上限保證一天最多花多少 |
+
+資料庫裡已經有的城市（例如京都），還是誰都能搜、不用登入：那只是查資料庫，不花錢。
+
+#### 擋下來時，不報錯
+
+沒過關時，後端還是回 `200`，只是 `status` 換成 `need_login` 或 `limit_reached`，再附上 `message`（原因）和資料庫裡**已經有的**景點。
+
+搜尋本身沒有壞，只是「這次不派 AI」。所以畫面照常顯示有的景點，再用一個提醒說明為什麼。提醒用**深藍左邊線**（第 9 課的規則：紅色左邊線＝錯誤、深藍左邊線＝提醒）。
+
+#### Redis 計數器：`INCR` ＋ 日期
+
+```python
+count = redis_client.incr(key)  # 加 1，回傳加完的數字
+```
+
+- **`INCR`**：把這把鑰匙的數字加 1，回傳加完的結果；鑰匙不存在就當成 0。兩個人同時按，Redis 也會一個一個加，不會兩個人都讀到 2、都寫成 3。
+- **鑰匙裡有日期**：`ai_quota:user:1:2026-11-29`。明天就是另一把鑰匙，從 0 開始，**不用寫「每天半夜歸零」的程式**。
+- **`expire` 2 天**：今天第一次用時，設定 2 天後自動刪掉，舊的鑰匙不會一直留在 Redis 裡。
+
+「今天」用台灣時間算（`TAIPEI`）。之後放到主機上，主機的時間通常是 UTC（比台灣慢 8 小時），不指定的話，會變成每天早上 8 點才換日。
+
+#### 先算自己的，再算全站的
+
+```python
+if not use_quota(f"ai_quota:user:{user.id}:{today}", USER_DAILY_LIMIT): ...
+if not use_quota(f"ai_quota:site:{today}", SITE_DAILY_LIMIT): ...
+```
+
+被擋下來的那一次，也會加到計數裡（先加再比）。如果先算全站的，一個用完次數的人一直按，每按一次全站就少一次，最後別人都不能用了。先算自己的：自己用完了，就停在第一關，碰不到全站的（測過：小明被擋 2 次，全站還是 3）。
+
+#### 登入後，丟掉舊的搜尋結果
+
+首頁的搜尋結果會在瀏覽器裡留 5 分鐘（第 5 課的 `staleTime`，防止重複派 worker）。沒登入時搜高雄，拿到的是「要先登入」；登入後 5 分鐘內再搜高雄，瀏覽器會直接拿舊的出來，根本不問後端（測過）。
+
+所以登入成功時，用 `removeQueries({ queryKey: ["search"] })` 把所有搜尋結果丟掉。登出時本來就有 `resetQueries()`，不用改。
+
+#### 上線前，關掉測試用的後門
+
+`POST /api/destinations` 是第 2 課為了練習建的，**不用登入**就能新增景點，前端從來沒用過。放上網路，任何人都能塞景點進你的資料庫，還會出現在別人的搜尋結果裡（例如亂七八糟的名字出現在你的作品集上）。用不到的 API 就刪掉。
+
+### 2. 實作步驟
+
+這一段前後端都要改，不用動資料庫。
+
+#### 步驟 6：`backend/router/search.py` 改四個地方
+
+**① 最上面的 import**：
+
+`import time` 下面加一行：
+
+```python
+from datetime import datetime, timedelta, timezone
+```
+
+`from core.database import get_db` 下面加一行、`from core.redis import ...` 下面加一行，變成：
+
+```python
+from core.database import get_db
+from core.dependencies import get_optional_user
+from core.redis import REDIS_URL, redis_client
+from models import User
+```
+
+**② `CACHE_SECONDS` 那一行的下面**（空一行）加：
+
+```python
+
+# AI 上網找景點要花錢（Gemini、Google Places），每天有上限
+USER_DAILY_LIMIT = 3  # 每個會員每天最多派 AI 幾次
+SITE_DAILY_LIMIT = 10  # 整個網站每天最多派 AI 幾次
+TAIPEI = timezone(timedelta(hours=8))  # 「今天」用台灣時間算
+```
+
+**③ `write_cache` 函式的下面**（`@router.post("/api/search", ...)` 的上面）加：
+
+```python
+def use_quota(key: str, limit: int) -> bool:
+    """用掉一次額度。還在上限內回 True，超過了回 False"""
+    count = redis_client.incr(key)  # 加 1，回傳加完的數字（沒有這把鑰匙就從 0 開始）
+    if count == 1:
+        redis_client.expire(key, 2 * 86400)  # 今天第一次用：2 天後自動清掉
+    return count <= limit
+```
+
+**④ `search` 函式整個換掉**（從 `@router.post("/api/search", ...)` 到 `return {..."processing"...}` 結束）：
+
+```python
+@router.post("/api/search", response_model=SearchOut)
+def search(
+    payload: SearchIn,
+    db: Session = Depends(get_db),
+    user: User | None = Depends(get_optional_user),  # 有登入才能派 AI
+):
+    location = payload.location.strip()
+    cache_key = f"search:{location}"
+
+    # 1. 先看小白板
+    cached = read_cache(cache_key)
+    if cached is not None:
+        print(f"🚀 命中快取：{location}")
+        return {"location": location, "status": "completed", "destinations": cached}
+
+    # 2. 小白板沒有，查資料庫
+    existing = find_existing(db, location)
+    # 不夠的話，再看有沒有「冷卻中」的便利貼（or 前面成立就不會看後面）
+    if len(existing) >= ENOUGH or redis_client.exists(f"exhausted:{location}"):
+        # 資料庫的物件不能直接存進 Redis，先轉成 dict（日期轉成字串）
+        destinations = [
+            DestinationOut.model_validate(d).model_dump(mode="json") for d in existing
+        ]
+        write_cache(cache_key, destinations)
+        return {"location": location, "status": "completed", "destinations": destinations}
+
+    # 3. 不夠又沒在冷卻，要派 AI 去找。會花錢，先過三道關（過不了，就只回資料庫裡有的）
+    if user is None:
+        return {
+            "location": location,
+            "status": "need_login",
+            "message": f"資料庫裡「{location}」的景點還不夠。AI 上網找景點要花錢，登入之後才能用（每人每天 {USER_DAILY_LIMIT} 次）。",
+            "destinations": existing,
+        }
+    today = datetime.now(TAIPEI).date().isoformat()  # 例如 2026-11-29
+    # 先算自己的、再算全站的：自己的用完了，就不會再吃掉全站的額度
+    if not use_quota(f"ai_quota:user:{user.id}:{today}", USER_DAILY_LIMIT):
+        return {
+            "location": location,
+            "status": "limit_reached",
+            "message": f"你今天的 AI 搜尋用完了（每人每天 {USER_DAILY_LIMIT} 次），明天再來。",
+            "destinations": existing,
+        }
+    if not use_quota(f"ai_quota:site:{today}", SITE_DAILY_LIMIT):
+        return {
+            "location": location,
+            "status": "limit_reached",
+            "message": "今天整個網站的 AI 搜尋次數用完了，明天再來。",
+            "destinations": existing,
+        }
+
+    # 都過了：把工作丟進訂單夾，馬上回一個號碼牌
+    task = ingest_location_task.delay(location)
+    return {
+        "location": location,
+        "status": "processing",
+        "task_id": task.id,
+        "destinations": existing,
+    }
+```
+
+1、2 跟原本一樣，只有第 3 步變了：
+
+- **`Depends(get_optional_user)`**：第 8 課的「有登入就給會員、沒登入給 `None`」，不擋人。資料庫有的城市還是誰都能搜。
+- 擋下來時回 `existing`（資料庫裡有的），跟 `processing` 一樣，`response_model` 會自己整理。第 2 步要先轉成 dict，是因為要存進 Redis。
+- `datetime.now(TAIPEI).date().isoformat()`：台灣現在的日期，寫成 `2026-11-29` 這樣的字串，放進鑰匙裡。
+
+#### 步驟 7：`backend/schemas/search.py` 的 `SearchOut`
+
+整個換成：
+
+```python
+class SearchOut(BaseModel):
+    location: str
+    # need_login：沒登入，不能派 AI；limit_reached：今天的 AI 次數用完了
+    status: Literal["completed", "processing", "need_login", "limit_reached"]
+    task_id: str | None = None  # 交給背景處理時才會有
+    message: str | None = None  # 沒派 AI 的原因（need_login、limit_reached 才有）
+    destinations: list[DestinationOut]
+```
+
+#### 步驟 8：刪掉「新增景點」API
+
+**① `backend/router/destinations.py`**：
+
+- 刪掉整個 `create_destination`（從 `@router.post("/api/destinations", ...)` 到 `return destination`，含下面的空行）。
+- import 刪兩個地方：整行 `from sqlalchemy.exc import IntegrityError`；`from schemas.destination import ...` 拿掉 `DestinationCreate`，變成：
+
+```python
+from schemas.destination import DestinationOut, PhotoOut
+```
+
+**② `backend/schemas/destination.py`**：
+
+- 刪掉整個 `DestinationCreate`（含上面那行註解「點餐單：客人新增景點時要送來的資料」）。
+- 最上面的 import 拿掉 `Field`（只有 `DestinationCreate` 用到），變成：
+
+```python
+from pydantic import BaseModel, ConfigDict
+```
+
+存檔之後，uvicorn 會自己重開。
+
+#### 步驟 9：前端 `app/lib/types.ts` 的 `SearchResponse`
+
+整個換成：
+
+```ts
+export type SearchResponse = {
+  location: string;
+  // need_login：沒登入，不能派 AI；limit_reached：今天的 AI 次數用完了
+  status: "completed" | "processing" | "need_login" | "limit_reached";
+  task_id: string | null;
+  message: string | null; // 沒派 AI 的原因（need_login、limit_reached 才有）
+  destinations: Destination[];
+};
+```
+
+#### 步驟 10：首頁 `app/page.tsx` 加提醒
+
+`{/* AI 在背景找的時候：像車站的電子看板，深藍底白字 */}` 的**上面**加：
+
+```tsx
+      {/* 沒派 AI：沒登入、或今天的次數用完了。深藍左邊線＝提醒（不是錯誤） */}
+      {(data?.status === "need_login" || data?.status === "limit_reached") && (
+        <p className="mb-4 rounded-md border-l-4 border-ink bg-board p-3">
+          {data.message}
+          {data.status === "need_login" && (
+            <Link href="/login" className="ml-2 font-bold underline">
+              去登入
+            </Link>
+          )}
+        </p>
+      )}
+
+```
+
+`Link` 首頁最上面已經 import 過了（「先去建立一個行程」用的）。
+
+#### 步驟 11：登入頁 `app/login/page.tsx` 加一行
+
+`queryClient.invalidateQueries({ queryKey: ["anonTrips"] });` 的**下面**、`router.push("/trips");` 的上面加：
+
+```tsx
+      // 沒登入時搜過的結果（例如「要先登入」）丟掉，登入後再搜，才會重新問後端
+      queryClient.removeQueries({ queryKey: ["search"] });
+```
+
+#### 步驟 12：測試
+
+確認 Docker、uvicorn、**worker**、前端都在跑。
+
+這次要真的派一次 AI（第 ② 點），跟以前搜新城市一樣會花一點點錢、等 1～2 分鐘。用完次數、全站上限（第 ③④ 點）不用真的搜 10 次，直接改 Redis 裡的數字來模擬。
+
+**① 沒登入**
+
+開一個無痕視窗，打開 http://localhost:3000 ，搜「高雄」：
+
+- 搜尋框下面一個提醒：「資料庫裡『高雄』的景點還不夠。AI 上網找景點要花錢，登入之後才能用（每人每天 3 次）。**去登入**」
+- **沒有**「AI 正在背景幫你找」；worker 的終端機沒有動靜。
+
+**② 登入後就會派 AI**
+
+在同一個無痕視窗按「去登入」→ 登入小明 → 按導覽列「搜尋景點」回首頁 → 再搜「高雄」：
+
+- 「AI 正在背景幫你找」，worker 開始做事，1～2 分鐘後景點自動出現。
+
+**③ 今天用完了**
+
+在 `travel-scheduler` 資料夾開一個終端機分頁，把小明今天的次數直接改成 3：
+
+```bash
+cd ~/Desktop/travel-scheduler
+docker compose exec redis redis-cli set "ai_quota:user:1:$(TZ=Asia/Taipei date +%F)" 3
+```
+
+回到網頁搜「台南」→ 「你今天的 AI 搜尋用完了（每人每天 3 次），明天再來。」，**沒有**「去登入」。
+
+`$(TZ=Asia/Taipei date +%F)` 會變成今天的台灣日期，例如 `2026-11-29`，跟後端用的一樣。小明在你的資料庫裡是 1 號。
+
+**④ 全站用完了**
+
+小明的次數清掉，改成全站已經用了 10 次：
+
+```bash
+docker compose exec redis redis-cli del "ai_quota:user:1:$(TZ=Asia/Taipei date +%F)"
+docker compose exec redis redis-cli set "ai_quota:site:$(TZ=Asia/Taipei date +%F)" 10
+```
+
+回網頁搜「花蓮」（不要再搜台南：台南剛剛的結果在瀏覽器裡還會留 5 分鐘）→ 「今天整個網站的 AI 搜尋次數用完了，明天再來。」
+
+**⑤ 清掉測試用的數字**
+
+```bash
+docker compose exec redis redis-cli del "ai_quota:user:1:$(TZ=Asia/Taipei date +%F)" "ai_quota:site:$(TZ=Asia/Taipei date +%F)"
+```
+
+最後印出 `(integer) 2`，就是兩把鑰匙都刪掉了。
+
+**⑥ 資料庫有的城市照常**
+
+搜「京都」→ 照常顯示景點，沒有提醒。
+
+**⑦ 新增景點的 API 不見了**
+
+打開 http://localhost:8000/docs → `destinations` 那一組只剩 `GET /api/destinations` 和照片那一支，**沒有** `POST /api/destinations`。
+
+### 3. 這一段結束後的資料夾
+
+```
+backend/
+├── router/
+│   ├── search.py          ← 改：要派 AI 之前，先過三道關
+│   └── destinations.py    ← 改：刪掉新增景點的 API
+└── schemas/
+    ├── search.py          ← 改：多了 need_login、limit_reached、message
+    └── destination.py     ← 改：刪掉 DestinationCreate
+frontend/app/
+├── lib/types.ts           ← 改：SearchResponse 多了兩種 status、message
+├── page.tsx               ← 改：沒派 AI 時的提醒
+└── login/page.tsx         ← 改：登入後丟掉舊的搜尋結果
+```
+
+### 4. 跟原專案對照
+
+| 項目 | 原專案 | 我們 |
+|---|---|---|
+| 誰能讓 AI 上網找 | 任何人，不用登入 | 要登入 |
+| 次數限制 | 沒有；還有一支 `/api/search-more` 可以一直叫 AI 找更多 | 每人每天 3 次、全站每天 10 次 |
+| 額度用完 | 等 Google 回「用完了」（429）才處理 | 自己先算，還沒打 Google 就擋下來 |
+| 測試用的新增景點 API | 沒有 | 第 2 課建的，這一段刪掉 |
+
+### 5. 常見踩雷
+
+| 症狀 | 原因 | 解法 |
+|---|---|---|
+| uvicorn 印 `NameError: name 'datetime' is not defined`（或 `User`、`get_optional_user`） | 步驟 6 ① 的 import 少了 | 對照步驟 6 ① |
+| 搜新城市回 `500`，uvicorn 印 `ResponseValidationError`，提到 `status` | 步驟 7 的 `Literal` 少了 `need_login`、`limit_reached` | 對照步驟 7 |
+| 沒登入搜新城市，還是派了 AI | `search` 沒換到，或 `user` 參數沒加 | 對照步驟 6 ④ |
+| 沒有提醒，畫面只有「高雄 0 個景點」 | 步驟 10 沒加，或加在 `{data && (...)}` 裡面 | 加在「AI 在背景找的時候」那段的上面 |
+| 登入後再搜同一個城市，還是「要先登入」 | 步驟 11 那一行沒加（測過） | 對照步驟 11；或過 5 分鐘、重新整理 |
+| 第 ③ 點改了次數，網頁還是派了 AI | 日期不對（例如寫死成別天），或小明不是 1 號 | 用講義的指令（`$(TZ=Asia/Taipei date +%F)`）；`docker compose exec redis redis-cli keys "ai_quota:*"` 看鑰匙的名字 |
+| uvicorn 印 `ImportError: cannot import name 'DestinationCreate'` | `schemas/destination.py` 刪了，`router/destinations.py` 的 import 還在 | 對照步驟 8 ① |
+
+### 📌 這一段的 3 個重點
+
+1. **會花錢的事要有門檻**：要登入、每人每天、全站每天。全站上限保證「一天最多花多少」，開再多帳號也沒用。
+2. **Redis `INCR`＋鑰匙裡放日期**：每天自動是新的計數，`expire` 讓舊的自己消失；先算自己的、再算全站的。
+3. **上線前關掉用不到的 API**：不用登入就能寫資料的 API，放上網路就是給別人亂塞東西的後門。
+
+### 6. 小測驗
+
+（提示：每題都可以用「如果不這樣做，會發生什麼壞事？」來想。）
+
+1. 已經有「每人每天 3 次」了，為什麼還要「全站每天 10 次」？
+2. 為什麼要先算自己的次數，再算全站的？反過來會怎樣？
+3. 鑰匙裡為什麼要放日期？如果鑰匙只叫 `ai_quota:user:1`，要怎麼做到「每天重新算」？
+4. 登入頁為什麼要多一行 `removeQueries({ queryKey: ["search"] })`？
+
+<details>
+<summary>點開看解答</summary>
+
+1. 註冊帳號不用錢。有人寫程式開 100 個帳號，每個搜 3 次，就是 300 次。全站上限保證不管有幾個帳號，一天最多就是 10 次，花多少錢心裡有數。
+2. 被擋的那一次也會加到計數裡。先算全站的話，一個已經用完的人一直按，每按一次全站就少一次，很快別人都不能用了。先算自己的，用完的人停在第一關，碰不到全站的（測過）。
+3. 鑰匙有日期，明天就是另一把新的鑰匙，從 0 開始，什麼都不用做。只叫 `ai_quota:user:1` 的話，要另外寫一個每天半夜把它歸零的排程，多一個會出錯的地方。
+4. 首頁的搜尋結果在瀏覽器裡留 5 分鐘。沒登入時搜高雄拿到「要先登入」；登入後 5 分鐘內再搜高雄，瀏覽器直接拿舊的，不問後端，畫面還是叫你登入（測過）。登入成功時把搜尋結果丟掉，再搜才會重新問。
+
+</details>
+
+#### 你的實作紀錄（2026-11-30）
+
+- 7 個檔案都正確：`schemas/search.py`、`schemas/destination.py`、`types.ts`、首頁跟教材一字不差；`router/search.py`、`router/destinations.py`、登入頁只有幾個空行的位置不一樣（例如 `from datetime ...` 跟 `import redis` 中間少一個空行），意思完全一樣。
+- 型別檢查、lint 都通過。
+- 你正在跑的後端：沒登入搜台東 → `need_login`；`POST /api/destinations` → `405`；`/docs` 裡 `/api/destinations` 只剩 `GET`。
+- 第 ② 點做到了：今天 08:02 真的派 AI 搜高雄，資料庫多了 10 個高雄市的景點；Redis 裡小明今天 1 次、全站 1 次，是真的用掉的，2 天後自己消失，不用清。
+- 用瀏覽器打開你的 3000，沒登入搜台東：出現深藍左邊線的提醒和「去登入」，沒有派 AI，主控台沒有錯誤。

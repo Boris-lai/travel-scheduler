@@ -1,17 +1,6 @@
 from datetime import datetime
 
-from pydantic import BaseModel, ConfigDict, Field
-
-
-# 點餐單：客人新增景點時要送來的資料
-class DestinationCreate(BaseModel):
-    place_name: str = Field(min_length=1, max_length=255)
-    city_name: str | None = None
-    description: str | None = None
-    address: str | None = None
-    google_place_id: str | None = None
-    lat: float | None = Field(default=None, ge=-90, le=90)
-    lng: float | None = Field(default=None, ge=-180, le=180)
+from pydantic import BaseModel, ConfigDict
 
 
 # 出餐單：回給客人的景點資料

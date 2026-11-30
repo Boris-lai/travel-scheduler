@@ -1,6 +1,6 @@
 import json
 import time
-
+from datetime import datetime, timedelta, timezone
 import redis
 import redis.asyncio as aioredis
 from fastapi import APIRouter, Depends, Request
@@ -8,7 +8,10 @@ from fastapi.responses import StreamingResponse
 from sqlalchemy.orm import Session
 
 from core.database import get_db
+from core.dependencies import get_optional_user
 from core.redis import REDIS_URL, redis_client
+from models import User
+
 from schemas.destination import DestinationOut
 from schemas.search import SearchIn, SearchOut, TaskStatusOut
 from services.ingest import find_existing
@@ -20,6 +23,10 @@ ENOUGH = 5  # 資料庫已經有這麼多景點，就不用再上網找
 HEARTBEAT_SECONDS = 15  # 沒消息時，每隔多久送一次心跳
 MAX_WAIT_SECONDS = 600  # 最多等 10 分鐘
 CACHE_SECONDS = 3600  # 小白板上的結果，1 小時後自動擦掉
+# AI 上網找景點要花錢（Gemini、Google Places），每天有上限
+USER_DAILY_LIMIT = 3  # 每個會員每天最多派 AI 幾次
+SITE_DAILY_LIMIT = 10  # 整個網站每天最多派 AI 幾次
+TAIPEI = timezone(timedelta(hours=8))  # 「今天」用台灣時間算
 
 
 def read_cache(key: str) -> list | None:
@@ -40,8 +47,20 @@ def write_cache(key: str, data: list) -> None:
         print(f"⚠️ 寫快取失敗：{e}")  # 寫不進去也沒關係，下次再查資料庫就好
 
 
+def use_quota(key: str, limit: int) -> bool:
+    """用掉一次額度。還在上限內回 True，超過了回 False"""
+    count = redis_client.incr(key)  # 加 1，回傳加完的數字（沒有這把鑰匙就從 0 開始）
+    if count == 1:
+        redis_client.expire(key, 2 * 86400)  # 今天第一次用：2 天後自動清掉
+    return count <= limit
+
+
 @router.post("/api/search", response_model=SearchOut)
-def search(payload: SearchIn, db: Session = Depends(get_db)):
+def search(
+    payload: SearchIn,
+    db: Session = Depends(get_db),
+    user: User | None = Depends(get_optional_user),  # 有登入才能派 AI
+):
     location = payload.location.strip()
     cache_key = f"search:{location}"
 
@@ -62,7 +81,32 @@ def search(payload: SearchIn, db: Session = Depends(get_db)):
         write_cache(cache_key, destinations)
         return {"location": location, "status": "completed", "destinations": destinations}
 
-    # 3. 不夠又沒在冷卻：把工作丟進訂單夾，馬上回一個號碼牌
+    # 3. 不夠又沒在冷卻，要派 AI 去找。會花錢，先過三道關（過不了，就只回資料庫裡有的）
+    if user is None:
+        return {
+            "location": location,
+            "status": "need_login",
+            "message": f"資料庫裡「{location}」的景點還不夠。AI 上網找景點要花錢，登入之後才能用（每人每天 {USER_DAILY_LIMIT} 次）。",
+            "destinations": existing,
+        }
+    today = datetime.now(TAIPEI).date().isoformat()  # 例如 2026-11-29
+    # 先算自己的、再算全站的：自己的用完了，就不會再吃掉全站的額度
+    if not use_quota(f"ai_quota:user:{user.id}:{today}", USER_DAILY_LIMIT):
+        return {
+            "location": location,
+            "status": "limit_reached",
+            "message": f"你今天的 AI 搜尋用完了（每人每天 {USER_DAILY_LIMIT} 次），明天再來。",
+            "destinations": existing,
+        }
+    if not use_quota(f"ai_quota:site:{today}", SITE_DAILY_LIMIT):
+        return {
+            "location": location,
+            "status": "limit_reached",
+            "message": "今天整個網站的 AI 搜尋次數用完了，明天再來。",
+            "destinations": existing,
+        }
+
+    # 都過了：把工作丟進訂單夾，馬上回一個號碼牌
     task = ingest_location_task.delay(location)
     return {
         "location": location,

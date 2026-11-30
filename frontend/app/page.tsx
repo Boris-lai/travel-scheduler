@@ -131,6 +131,18 @@ export default function Home() {
         </p>
       )}
 
+      {/* 沒派 AI：沒登入、或今天的次數用完了。深藍左邊線＝提醒（不是錯誤） */}
+      {(data?.status === "need_login" || data?.status === "limit_reached") && (
+        <p className="mb-4 rounded-md border-l-4 border-ink bg-board p-3">
+          {data.message}
+          {data.status === "need_login" && (
+            <Link href="/login" className="ml-2 font-bold underline">
+              去登入
+            </Link>
+          )}
+        </p>
+      )}
+
       {/* AI 在背景找的時候：像車站的電子看板，深藍底白字 */}
       {data?.status === "processing" && !taskFailed && (
         <p className="mb-4 rounded-md bg-ink p-4 text-white">

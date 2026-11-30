@@ -11,8 +11,10 @@ class SearchIn(BaseModel):
 
 class SearchOut(BaseModel):
     location: str
-    status: Literal["completed", "processing"]
+    # need_login：沒登入，不能派 AI；limit_reached：今天的 AI 次數用完了
+    status: Literal["completed", "processing", "need_login", "limit_reached"]
     task_id: str | None = None  # 交給背景處理時才會有
+    message: str | None = None  # 沒派 AI 的原因（need_login、limit_reached 才有）
     destinations: list[DestinationOut]
 
 

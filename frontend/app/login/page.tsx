@@ -27,6 +27,9 @@ export default function LoginPage() {
       await claimAnonTrips();
       queryClient.invalidateQueries({ queryKey: ["trips"] });
       queryClient.invalidateQueries({ queryKey: ["anonTrips"] });
+      // 沒登入時搜過的結果（例如「要先登入」）丟掉，登入後再搜，才會重新問後端
+      queryClient.removeQueries({ queryKey: ["search"] });
+
       router.push("/trips");
     },
   });
