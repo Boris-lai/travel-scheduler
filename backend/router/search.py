@@ -25,7 +25,7 @@ MAX_WAIT_SECONDS = 600  # 最多等 10 分鐘
 CACHE_SECONDS = 3600  # 小白板上的結果，1 小時後自動擦掉
 # AI 上網找景點要花錢（Gemini、Google Places），每天有上限
 USER_DAILY_LIMIT = 3  # 每個會員每天最多派 AI 幾次
-SITE_DAILY_LIMIT = 10  # 整個網站每天最多派 AI 幾次
+SITE_DAILY_LIMIT = 5  # 整個網站每天最多派 AI 幾次（一個城市約 30 次 Text Search，5 × 30 < Google 每天上限 161）
 TAIPEI = timezone(timedelta(hours=8))  # 「今天」用台灣時間算
 
 
