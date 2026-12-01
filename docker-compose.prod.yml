@@ -1,0 +1,85 @@
+# 正式環境：整個網站一起開（第 10 課）
+# 開：docker compose -f docker-compose.prod.yml up -d --build
+# name：專案名字。跟開發用的 docker-compose.yml 分開，容器、資料庫的資料都不會混在一起
+name: travel-prod
+
+services:
+  db:
+    image: postgres:17-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: travel
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?在專案最外層的 .env 設定 POSTGRES_PASSWORD}
+      POSTGRES_DB: travel_scheduler
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U travel -d travel_scheduler"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  redis:
+    image: redis:7-alpine
+    restart: unless-stopped
+    # 登入的手環（session）存在 Redis。資料放在 volume（redisdata），容器重建也不會不見；
+    # appendonly：每個改動馬上記進硬碟，主機突然當機也只會掉一點點
+    command: redis-server --appendonly yes
+    volumes:
+      - redisdata:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  # 資料庫遷移：開站前跑一次 alembic upgrade head，跑完就結束
+  migrate:
+    build: ./backend
+    image: travel-backend
+    env_file: ./backend/.env.prod
+    environment:
+      DATABASE_URL: postgresql+psycopg://travel:${POSTGRES_PASSWORD}@db:5432/travel_scheduler
+      REDIS_URL: redis://redis:6379/0
+    command: alembic upgrade head
+    depends_on:
+      db:
+        condition: service_healthy
+
+  backend:
+    build: ./backend
+    image: travel-backend
+    restart: unless-stopped
+    env_file: ./backend/.env.prod
+    environment:
+      DATABASE_URL: postgresql+psycopg://travel:${POSTGRES_PASSWORD}@db:5432/travel_scheduler
+      REDIS_URL: redis://redis:6379/0
+    # 不加 --reload：正式環境不會改程式，不用盯著檔案
+    command: uvicorn main:app --host 0.0.0.0 --port 8000
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+      redis:
+        condition: service_healthy
+    ports:
+      # 第 3 段上測試用：只有這台電腦連得到。第 3 段下有了前門（Caddy）就拿掉
+      - "127.0.0.1:8001:8000"
+
+  worker:
+    build: ./backend
+    image: travel-backend
+    restart: unless-stopped
+    env_file: ./backend/.env.prod
+    environment:
+      DATABASE_URL: postgresql+psycopg://travel:${POSTGRES_PASSWORD}@db:5432/travel_scheduler
+      REDIS_URL: redis://redis:6379/0
+    command: celery -A worker.tasks worker --loglevel=info --pool=solo
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+      redis:
+        condition: service_healthy
+
+volumes:
+  pgdata:
+  redisdata:

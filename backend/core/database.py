@@ -9,7 +9,9 @@ load_dotenv()
 DATABASE_URL = os.getenv("DATABASE_URL")
 
 # echo=True：學習用，把 SQLAlchemy 翻譯出來的 SQL 印在終端機
-engine = create_engine(DATABASE_URL, echo=True)
+# 沒設定就印；正式環境在 .env.prod 寫 SQL_ECHO=false 關掉，記錄才不會被 SQL 塞滿
+SQL_ECHO = os.getenv("SQL_ECHO", "true") == "true"
+engine = create_engine(DATABASE_URL, echo=SQL_ECHO)
 SessionLocal = sessionmaker(bind=engine)
 
 

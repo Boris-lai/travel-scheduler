@@ -1,6 +1,6 @@
 # 第 10 課：部署
 
-> **狀態**：第 1 段（升級 Next.js）✅ ／ 第 2 段上（程式的保護）✅ ／ 第 2 段下（Google Cloud 的上限）程式 ✅、Google 設定留到第 4 段上線前確認 ／ 第 3 段（打包 Docker）⏳
+> **狀態**：第 1 段（升級 Next.js）✅ ／ 第 2 段上（程式的保護）✅ ／ 第 2 段下（Google Cloud 的上限）程式 ✅、Google 設定留到第 4 段上線前確認 ／ 第 3 段上（後端這一邊）✅ ／ 第 3 段下（前端、前門、記憶體）⏳
 > **日期**：2026-11-28 ～
 
 ---
@@ -799,3 +799,498 @@ backend/router/search.py   ← 改：SITE_DAILY_LIMIT 改成 5
 - [ ] Google Maps Platform → 配額：Places API (New) 的 Text Search 161、Autocomplete 322、Place Details 161、Place Photo 32；Routes API 322；Maps JavaScript API 322（都是「每天」那一行）
 - [ ] 帳單 → 預算與快訊：有 US$5、50%／90%／100% 寄信的預算
 - [ ] 憑證：兩把金鑰各是哪一把（後端、瀏覽器地圖），API 限制都對；後端那把加上主機固定 IP 的限制
+
+---
+
+## 第 3 段：打包成 Docker
+
+到目前為止，網站是靠你電腦上開的 4 個終端機分頁在跑。主機上不會有人幫你開分頁，所以要把每個部分都包成 Docker 的**映像檔**，用一個指令全部一起開起來，還要能自己重開。
+
+| | 做什麼 |
+|---|---|
+| **上** | 後端這一邊：後端、worker、資料庫遷移共用一個映像檔，加上 PostgreSQL、Redis，用 `docker-compose.prod.yml` 一起開；正式環境不印 SQL |
+| 下 | 前端的映像檔、前門（Caddy），整個網站一起跑；量記憶體，決定 Lightsail 方案 |
+
+## 第 3 段上：後端這一邊
+
+### 開始前的測試結果（2026-12-01）
+
+我先在另一份複製的專案測過（金鑰換成**假的**，所以觸發 AI 也不會花錢；專案名字另外取，不碰你的容器）：
+
+| 測試 | 結果 |
+|---|---|
+| `docker compose -f docker-compose.prod.yml up -d --build` | 31 秒；映像檔 312 MB |
+| `migrate` | 從空的資料庫跑完 11 個遷移檔（到 `eb686bfa04ce`），然後正常結束（`Exited (0)`） |
+| `backend` | uvicorn 起來了，沒有 `--reload` |
+| `worker` | `ready`；不是用最高權限跑，Celery 沒有出現「superuser」的警告 |
+| 健康檢查、註冊、登入、建行程、我的行程、探索 | 都正常 |
+| 沒登入搜京都（空的資料庫） | `need_login`：第 2 段上的保護也在 |
+| 後端的記錄 | 0 句 SQL（`SQL_ECHO=false`） |
+| 登入後搜高雄 | worker 收到工作 → 從容器裡搜尋 DuckDuckGo、抓文章都成功 → Gemini 因為假金鑰拒絕 → 工作標成失敗。整條路是通的 |
+| Redis **重建**（刪掉容器、開新的）之後 | 還是登入狀態（資料在 volume 裡） |
+| 對照：沒掛 volume 的 Redis 重建 | 資料不見了 |
+| 記憶體 | backend 116 MB、worker 117 MB、PostgreSQL 54 MB、Redis 11 MB，合計約 300 MB |
+| 你開發用的兩個容器 | 沒被動到 |
+
+**對照實驗**（用另外一組丟掉也沒關係的 Redis）：正式環境的 Compose 檔如果**沒寫 `name`**，開起來時會把開發用的同名容器**重建**成正式環境的設定（`Recreate`）。加了 `name` 之後，兩邊各有自己的容器、網路、資料，互不影響。
+
+### 1. 學到的觀念
+
+#### 映像檔、容器：中央廚房和分店
+
+| | 像什麼 | 是什麼 |
+|---|---|---|
+| `Dockerfile` | 食譜 | 怎麼做出映像檔：從哪個底開始、裝什麼、複製什麼、最後用什麼指令開 |
+| 映像檔（image） | 中央廚房做好的**冷凍調理包** | 程式＋套件＋Python，全部包在一起，拿到哪裡都一樣 |
+| 容器（container） | 分店把調理包**加熱、端上桌**的那一份 | 用映像檔開起來、正在跑的程式 |
+
+同一個調理包，可以加熱好幾份。我們的後端映像檔就開了三種容器：
+
+| 容器 | 指令 | 做什麼 |
+|---|---|---|
+| `migrate` | `alembic upgrade head` | 把資料表升到最新，**做完就結束** |
+| `backend` | `uvicorn main:app ...` | 回應 API |
+| `worker` | `celery ... worker` | 做 AI 找景點這種慢的工作 |
+
+#### 先複製套件清單，再複製程式
+
+```dockerfile
+COPY pyproject.toml uv.lock ./
+RUN uv sync --locked --no-dev --no-install-project
+COPY . .
+```
+
+Docker 一行一行做，每一行的結果會記下來（叫「層」）。下次重做時，前面沒變的層直接拿上次的結果。
+
+- 你比較常改程式，很少改套件。先只複製 `pyproject.toml`、`uv.lock` 裝套件，之後只改程式時，「裝套件」那一層就直接拿上次的，幾秒就好。
+- 如果一開始就 `COPY . .`，改一行程式，套件就要全部重裝一次。
+- `--locked`：照 `uv.lock` 裝，版本跟你電腦上一模一樣；`uv.lock` 跟 `pyproject.toml` 對不上就直接失敗，不會偷偷裝別的版本。
+
+#### Dockerfile 最後的 `ENV`：兩個環境變數
+
+```dockerfile
+ENV PATH="/app/.venv/bin:$PATH" \
+    PYTHONUNBUFFERED=1
+```
+
+`ENV` 設定環境變數，從這個映像檔開的容器都會有。行尾的 `\` 是「這一行還沒完，接下一行」。
+
+**`PATH`：找指令的順序**。打 `uvicorn` 時，系統照 PATH 這張清單一個資料夾一個資料夾找，像照順序翻抽屜。uv 把 `uvicorn`、`celery`、`alembic` 裝在 `/app/.venv/bin`，原本的清單裡沒有這個抽屜。`"/app/.venv/bin:$PATH"` 是把它加到最前面（`$PATH` 是原本的清單，`:` 是分隔）。開發時打 `uv run uvicorn`、`.venv/bin/celery` 是同一件事。
+
+**`PYTHONUNBUFFERED=1`：`print` 馬上送出**。在終端機裡，Python 每印一行就送一行；在 Docker 裡，輸出是送進記錄，Python 會先存進一個箱子，滿了（大約 8KB）或程式結束才一次送出。沒設的話，`docker compose logs` 看不到最新的訊息。
+
+測過（用後端的映像檔）：
+
+| 實驗 | 結果 |
+|---|---|
+| PATH 改回沒加 `.venv/bin` 的樣子，打 `uvicorn` | `uvicorn: not found` |
+| `print` 一行字再等 20 秒，3 秒後看記錄 | 有設 `PYTHONUNBUFFERED=1`：看得到；沒設：**空的**，要等程式結束才出現 |
+
+#### 在 Compose 裡，用「服務的名字」找彼此
+
+```yaml
+DATABASE_URL: postgresql+psycopg://travel:${POSTGRES_PASSWORD}@db:5432/travel_scheduler
+REDIS_URL: redis://redis:6379/0
+```
+
+開發時，後端連 `localhost:5433`；在 Compose 裡，每個服務的名字（`db`、`redis`）就是它的網址，埠也是容器裡面的 `5432`、`6379`。資料庫、Redis 都**不用**開放埠到外面，只有同一組 Compose 裡的容器連得到，比較安全。
+
+#### 誰先開、誰後開：`depends_on`
+
+```
+db（healthy） → migrate（跑完、成功結束） → backend、worker
+redis（healthy） ─────────────────────────↗
+```
+
+- `healthcheck`：`pg_isready`、`redis-cli ping`，回答「真的可以連了嗎」。只看「容器開了」不夠：PostgreSQL 剛開的幾秒還不能連。
+- `service_completed_successfully`：`migrate` 成功做完，`backend`、`worker` 才開。資料表還沒建好就開後端，第一個請求就會出錯。
+
+#### 資料放在 volume
+
+容器是可以丟掉的：更新程式時，會刪掉舊的容器、開新的。資料如果放在容器裡面，就跟著一起不見了（對照實驗測過）。`pgdata`、`redisdata` 是放在容器外面的 **volume**，容器重建也還在。
+
+Redis 存的是登入的手環（session）、AI 次數、快取，所以也要掛 volume，不然每次更新，大家都被登出。
+
+#### 密碼和金鑰：不進映像檔、不進 git
+
+| 檔案 | 放什麼 | 誰會讀 |
+|---|---|---|
+| 專案最外層的 `.env` | `POSTGRES_PASSWORD`（資料庫密碼） | Compose：把 `${POSTGRES_PASSWORD}` 換成真的值 |
+| `backend/.env.prod` | Gemini、Maps 金鑰；`SQL_ECHO=false`；`COOKIE_SECURE=false` | 後端、worker、migrate 容器 |
+
+- `.dockerignore`：建映像檔時**不要**複製進去的檔案。`.env`、`.env.*` 都列在裡面，映像檔裡沒有任何密碼。
+- `.gitignore`：多加一行 `.env.prod`。原本的 `.env` 只擋叫 `.env` 的檔案，`.env.prod` 是另一個名字，擋不到。
+- `${POSTGRES_PASSWORD:?在專案最外層的 .env 設定 POSTGRES_PASSWORD}`：`:?` **不是註解**，是 Compose 的語法：「沒有這個值就停下來，顯示後面這段話」。格式是 `${變數名稱:?沒有的時候要顯示的錯誤訊息}`。有設定的時候，跟 `${POSTGRES_PASSWORD}` 讀到的值一模一樣；沒設定的時候，`${POSTGRES_PASSWORD}` 只會跳一行警告、用空白代替照樣開（資料庫開不起來，要自己翻記錄找原因），`:?` 則是一開始就停下，直接告訴你怎麼修（測過）。另一個很像的是 `${變數:-預設值}`（減號）：沒有就用預設值。密碼不能有預設值，所以用問號。
+- `COOKIE_SECURE=false`：第 4 段先用 `http://IP` 上線。設成 `true` 的話，瀏覽器在 `http` 不會送回登入的手環，會一直登入不了。第 5 段有了 HTTPS 再改成 `true`。
+
+#### `name: travel-prod`：跟開發用的分開
+
+Compose 用「專案名字」分組，沒寫的話就用資料夾名字。`docker-compose.prod.yml` 跟開發用的 `docker-compose.yml` 在同一個資料夾，又都有 `db`、`redis`：不取名字，開正式環境時會把開發用的容器**換掉**（測過），開發用的後端就連不上資料庫了。
+
+#### 正式環境的設定
+
+| | 開發 | 正式 |
+|---|---|---|
+| uvicorn | `--reload`：存檔就重開 | 沒有：正式環境不會改程式 |
+| SQL | 印出來（學習用） | `SQL_ECHO=false`：不印，記錄才看得到重要的東西 |
+| worker | `--pool=solo`（Mac 的問題） | 一樣 `--pool=solo`：一次做一件，最省記憶體，作品集夠用 |
+| 跑的身分 | 你自己 | `appuser`：不是最高權限，萬一程式被利用，能動的東西比較少 |
+| 掛掉了 | 自己重開分頁 | `restart: unless-stopped`：Docker 自動重開；主機重開機也會自己開起來 |
+
+### 2. 實作步驟
+
+這一段只動後端和專案最外層，前端不用改。
+
+#### 步驟 19：`backend/core/database.py` 讓「印 SQL」可以關掉
+
+```python
+# echo=True：學習用，把 SQLAlchemy 翻譯出來的 SQL 印在終端機
+engine = create_engine(DATABASE_URL, echo=True)
+```
+
+換成：
+
+```python
+# echo：把 SQLAlchemy 翻譯出來的 SQL 印在終端機（學習用）。
+# 沒設定就印；正式環境在 .env.prod 寫 SQL_ECHO=false 關掉，記錄才不會被 SQL 塞滿
+SQL_ECHO = os.getenv("SQL_ECHO", "true") == "true"
+engine = create_engine(DATABASE_URL, echo=SQL_ECHO)
+```
+
+沒設定 `SQL_ECHO` 就跟以前一樣印，所以你開發用的 `.env` 不用改。
+
+#### 步驟 20：新增 `backend/Dockerfile`
+
+檔名就叫 `Dockerfile`，沒有副檔名，放在 `backend` 資料夾：
+
+```dockerfile
+# 後端的映像檔：FastAPI（uvicorn）、worker（celery）、資料庫遷移（alembic）都用這一個
+FROM python:3.13.18-slim-trixie
+
+# uv：跟你電腦上同一版。從 uv 官方的映像檔，把執行檔複製過來就好
+COPY --from=ghcr.io/astral-sh/uv:0.12.2 /uv /usr/local/bin/uv
+
+WORKDIR /app
+
+# 先只複製套件清單、裝套件。之後只改程式、沒改套件時，這一層直接用上次的結果，快很多
+COPY pyproject.toml uv.lock ./
+RUN uv sync --locked --no-dev --no-install-project
+
+# 再複製程式（.dockerignore 列的東西不會被複製進來）
+COPY . .
+
+# 不用最高權限（root）跑：萬一程式有漏洞被利用，能動的東西比較少
+RUN useradd --create-home appuser
+USER appuser
+
+# 指令先從 .venv 裡找（uvicorn、celery、alembic 都裝在那裡）；
+# PYTHONUNBUFFERED：print 馬上送出，docker compose logs 才看得到
+ENV PATH="/app/.venv/bin:$PATH" \
+    PYTHONUNBUFFERED=1
+
+CMD ["uvicorn", "main:app", "--host", "0.0.0.0", "--port", "8000"]
+```
+
+#### 步驟 21：新增 `backend/.dockerignore`
+
+```
+.venv/
+__pycache__/
+.env
+.env.*
+.DS_Store
+```
+
+#### 步驟 22：新增 `docker-compose.prod.yml`
+
+放在**專案最外層**（跟 `docker-compose.yml` 同一層）：
+
+```yaml
+# 正式環境：整個網站一起開（第 10 課）
+# 開：docker compose -f docker-compose.prod.yml up -d --build
+# name：專案名字。跟開發用的 docker-compose.yml 分開，容器、資料庫的資料都不會混在一起
+name: travel-prod
+
+services:
+  db:
+    image: postgres:17-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: travel
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?在專案最外層的 .env 設定 POSTGRES_PASSWORD}
+      POSTGRES_DB: travel_scheduler
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U travel -d travel_scheduler"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  redis:
+    image: redis:7-alpine
+    restart: unless-stopped
+    # 登入的手環（session）存在 Redis。資料放在 volume（redisdata），容器重建也不會不見；
+    # appendonly：每個改動馬上記進硬碟，主機突然當機也只會掉一點點
+    command: redis-server --appendonly yes
+    volumes:
+      - redisdata:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  # 資料庫遷移：開站前跑一次 alembic upgrade head，跑完就結束
+  migrate:
+    build: ./backend
+    image: travel-backend
+    env_file: ./backend/.env.prod
+    environment:
+      DATABASE_URL: postgresql+psycopg://travel:${POSTGRES_PASSWORD}@db:5432/travel_scheduler
+      REDIS_URL: redis://redis:6379/0
+    command: alembic upgrade head
+    depends_on:
+      db:
+        condition: service_healthy
+
+  backend:
+    build: ./backend
+    image: travel-backend
+    restart: unless-stopped
+    env_file: ./backend/.env.prod
+    environment:
+      DATABASE_URL: postgresql+psycopg://travel:${POSTGRES_PASSWORD}@db:5432/travel_scheduler
+      REDIS_URL: redis://redis:6379/0
+    # 不加 --reload：正式環境不會改程式，不用盯著檔案
+    command: uvicorn main:app --host 0.0.0.0 --port 8000
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+      redis:
+        condition: service_healthy
+    ports:
+      # 第 3 段上測試用：只有這台電腦連得到。第 3 段下有了前門（Caddy）就拿掉
+      - "127.0.0.1:8001:8000"
+
+  worker:
+    build: ./backend
+    image: travel-backend
+    restart: unless-stopped
+    env_file: ./backend/.env.prod
+    environment:
+      DATABASE_URL: postgresql+psycopg://travel:${POSTGRES_PASSWORD}@db:5432/travel_scheduler
+      REDIS_URL: redis://redis:6379/0
+    command: celery -A worker.tasks worker --loglevel=info --pool=solo
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+      redis:
+        condition: service_healthy
+
+volumes:
+  pgdata:
+  redisdata:
+```
+
+- `migrate`、`backend`、`worker` 都寫了 `build: ./backend` 和 `image: travel-backend`：三個用同一個映像檔。建的時候會出現三次「Built」，後兩次都是直接拿第一次的結果。
+- `backend` 的 `ports` 只開給 `127.0.0.1`（你自己這台電腦），而且用 **8001**，不會跟開發用的 8000 打架。第 3 段下有了前門就拿掉。
+
+#### 步驟 23：密碼、金鑰的檔案
+
+**① `.gitignore`**：用編輯器打開專案最外層的 `.gitignore`，在 `.env` 那一行下面加一行：
+
+```
+.env.prod
+```
+
+**② 專案最外層的 `.env`**（資料庫密碼）：
+
+先產生一個亂碼密碼：
+
+```bash
+cd ~/Desktop/travel-scheduler
+openssl rand -hex 24
+```
+
+用編輯器在**專案最外層**（不是 `backend` 裡面）新增一個檔案，叫 `.env`，內容一行：
+
+```
+POSTGRES_PASSWORD=貼上剛剛那串亂碼
+```
+
+**③ `backend/.env.prod`**（後端用的）：在 `backend` 資料夾新增 `.env.prod`：
+
+```
+GEMINI_API_KEY=跟 backend/.env 裡的一樣
+MAPS_API_KEY=跟 backend/.env 裡的一樣
+SQL_ECHO=false
+COOKIE_SECURE=false
+```
+
+金鑰用編輯器從 `backend/.env` 複製過來。`DATABASE_URL`、`REDIS_URL` **不用寫**：`docker-compose.prod.yml` 裡的 `environment` 會給。
+
+**④ 確認 git 不會收進去**：
+
+```bash
+git check-ignore -v .env backend/.env.prod
+git status
+```
+
+第一行要印出兩行，分別對到 `.gitignore` 的 `.env` 和 `.env.prod`。`git status` 裡應該看得到 `Dockerfile`、`.dockerignore`、`docker-compose.prod.yml`，**看不到** `.env`、`.env.prod`。
+
+#### 步驟 24：在你的 Mac 上開正式環境，測試
+
+確認 **Docker Desktop 有開**。這是「彩排」：在你電腦上開一套跟主機一樣的正式環境，用的是**另一個、全新的空資料庫**，不會動到開發用的資料。
+
+**① 建映像檔、開起來**（第一次要下載 Python、PostgreSQL 這些，大約 1～3 分鐘）：
+
+```bash
+cd ~/Desktop/travel-scheduler
+docker compose -f docker-compose.prod.yml up -d --build
+```
+
+**② 看每個容器的狀態**：
+
+```bash
+docker compose -f docker-compose.prod.yml ps -a
+```
+
+`migrate` 是 `Exited (0)`（做完、成功結束）；`db`、`redis` 是 `Up ... (healthy)`；`backend`、`worker` 是 `Up`。
+
+**③ 看遷移有沒有跑完**：
+
+```bash
+docker compose -f docker-compose.prod.yml logs migrate
+```
+
+最後一行是 `Running upgrade dc5ba92ae679 -> eb686bfa04ce, add is_public to trips`。
+
+**④ 用 API 文件測**：打開 http://127.0.0.1:8001/docs （用 `127.0.0.1`，不要用 `localhost`，原因在下面）：
+
+1. `GET /health` → `{"status": "ok"}`
+2. `POST /api/signup`：Email `prod@example.com`、密碼 `prodtest123`、名字隨便 → `201`
+3. `GET /api/me` → 剛剛註冊的人
+4. `POST /api/trips`：`{"title": "彩排行程", "days": 2}` → `201`
+5. `GET /api/explore` → `[]`
+
+用 `127.0.0.1` 是因為登入的手環（cookie）是**看網址的主機名稱**存的，不看埠。用 `localhost:8001` 登入，會蓋掉你開發網站（`localhost:3000`）的手環，回去開發網站就變成沒登入。
+
+**不要**在這裡登入後搜資料庫沒有的城市：這裡用的是真的金鑰，會真的派 AI、花錢。
+
+**⑤ 記錄裡沒有 SQL**：
+
+```bash
+docker compose -f docker-compose.prod.yml logs backend
+```
+
+只有 `INFO: ... "GET /health HTTP/1.1" 200 OK` 這種一行一行的請求，沒有 `SELECT`、`INSERT`。
+
+**⑥ Redis 重建之後還是登入狀態**：
+
+```bash
+docker compose -f docker-compose.prod.yml up -d --force-recreate redis
+```
+
+回 `/docs` 再跑一次 `GET /api/me` → 還是剛剛註冊的人。
+
+**⑦ 看記憶體**：
+
+```bash
+docker stats --no-stream
+```
+
+`travel-prod-...` 那幾個加起來大約 300 MB。
+
+**⑧ 開發環境沒被動到**：
+
+```bash
+docker compose ps
+```
+
+開發用的 `travel-scheduler-db-1`、`travel-scheduler-redis-1` 還是 `Up`，開發網站（http://localhost:3000）照常能用。
+
+**⑨ 關掉正式環境**：
+
+```bash
+docker compose -f docker-compose.prod.yml down
+```
+
+`down` 只刪容器，資料（volume）還在，下次 `up` 會接著用。**不要**加 `-v`：`-v` 會連資料庫的資料一起刪掉。在主機上打錯，正式網站的資料就沒了。
+
+### 3. 這一段結束後的資料夾
+
+```
+travel-scheduler/
+├── .env                       ← 新增：資料庫密碼（不進 git）
+├── .gitignore                 ← 改：多一行 .env.prod
+├── docker-compose.yml         ← 沒變：開發用（只有資料庫、Redis）
+├── docker-compose.prod.yml    ← 新增：正式環境
+└── backend/
+    ├── .env.prod              ← 新增：正式環境的金鑰、設定（不進 git）
+    ├── .dockerignore          ← 新增
+    ├── Dockerfile             ← 新增
+    └── core/database.py       ← 改：SQL_ECHO
+```
+
+### 4. 跟原專案對照
+
+| 項目 | 原專案 | 我們 |
+|---|---|---|
+| Python | 3.10，`pip` ＋ `requirements.txt`，分兩階段建 | 3.13，`uv` ＋ `uv.lock`（`--locked`，版本跟開發時一模一樣） |
+| 跑的身分 | 最高權限（root） | `appuser` |
+| Compose 檔 | 一個基底檔 ＋ 開發、正式各一個覆寫檔 | 開發用的不動，正式環境另外一個完整的檔案，用 `name` 分開 |
+| 資料表 | 資料庫第一次開的時候跑 `schema.sql`，之後改欄位要自己處理 | 每次開站前 `migrate` 跑一次 `alembic upgrade head` |
+| Redis 的資料 | 沒有掛 volume，容器重建就不見 | 掛 volume ＋ `appendonly` |
+| 映像檔在哪裡建 | GitHub Actions 建好，推到 GHCR，EC2 拉下來 | 先在主機上直接建（第 4 段），比較單純 |
+
+### 5. 常見踩雷
+
+| 症狀 | 原因 | 解法 |
+|---|---|---|
+| `Cannot connect to the Docker daemon` | Docker Desktop 沒開 | 打開 Docker Desktop |
+| 最後一行是 `required variable POSTGRES_PASSWORD is missing a value`（前面會先有幾行 `variable is not set` 的警告） | 專案最外層沒有 `.env`，或放到 `backend` 裡了 | 步驟 23 ②：放在 `travel-scheduler/.env` |
+| `env file .../backend/.env.prod not found` | `backend/.env.prod` 沒建，或檔名打錯 | 步驟 23 ③ |
+| `migrate` 是 `Exited (1)`，記錄有 `password authentication failed` | 第一次開資料庫之後才改 `POSTGRES_PASSWORD`。PostgreSQL 只在**第一次**用這個密碼建帳號 | 彩排的資料還不重要：`docker compose -f docker-compose.prod.yml down -v` 把資料刪掉，再 `up`（**主機上不要這樣做**） |
+| `migrate` 是 `Exited (1)`，記錄提到 `localhost` 或 `Connection refused` | 連資料庫的網址是 `localhost`：Compose 的 `environment` 少了 `DATABASE_URL`，用到 `.env.prod` 裡從開發複製來的 | 對照步驟 22；`environment` 會蓋過 `.env.prod` |
+| `uv sync` 失敗：`The lockfile at uv.lock needs to be updated` | `pyproject.toml` 改過，`uv.lock` 沒跟著更新 | 在 `backend` 跑一次 `uv lock` |
+| 開完彩排，開發用的後端連不上資料庫 | `docker-compose.prod.yml` 少了 `name: travel-prod`，把開發用的容器換掉了（測過） | 加上 `name`；開發用的 `docker compose up -d` 重開 |
+| 回開發網站變成沒登入 | 在 `localhost:8001` 登入過，手環被蓋掉 | 開發網站重新登入；彩排用 `127.0.0.1:8001` |
+| 開了正式環境，`docker compose ps` 卻只看到開發用的兩個 | 沒加 `-f`，讀的是預設的 `docker-compose.yml`（開發用的專案）。這正是 `name: travel-prod` 把兩組分開的效果 | `docker compose -f docker-compose.prod.yml ps -a`；想看全部用 `docker compose ls` 或 `docker ps` |
+| 想關正式環境，結果開發網站連不上資料庫 | 打成 `docker compose down`（沒加 `-f`），關掉的是**開發用的**資料庫和 Redis（資料還在） | `docker compose up -d` 把開發用的開回來；關正式環境要 `docker compose -f docker-compose.prod.yml down` |
+| `git status` 看得到 `.env.prod` | `.gitignore` 沒加，或加在同一行 | 步驟 23 ①：單獨一行 |
+
+### 📌 這一段的 3 個重點
+
+1. **一個映像檔，三種容器**：同一份後端程式，`migrate` 先升級資料表、做完就結束，`backend`、`worker` 才開（`depends_on`＋`healthcheck`）。
+2. **在 Compose 裡用服務的名字找彼此**（`db`、`redis`），資料庫、Redis 不用開放到外面；資料放在 volume，容器重建也不會不見。
+3. **密碼、金鑰不進映像檔、不進 git**：`.dockerignore`、`.gitignore` 兩邊都要擋；用 `name` 跟開發環境分開。
+
+### 6. 小測驗
+
+（提示：每題都可以用「如果不這樣做，會發生什麼壞事？」來想。）
+
+1. `Dockerfile` 為什麼先 `COPY pyproject.toml uv.lock`、裝完套件，才 `COPY . .`？
+2. 容器裡的後端，`DATABASE_URL` 為什麼寫 `@db:5432`，不是開發時的 `@localhost:5433`？
+3. `migrate` 為什麼要單獨一個容器，而且 `backend` 要等它 `service_completed_successfully`？
+4. Redis 為什麼也要掛 volume？它不是只放快取嗎？
+
+<details>
+<summary>點開看解答</summary>
+
+1. Docker 會記住每一行的結果，前面沒變就直接用。你很常改程式、很少改套件：先裝套件，之後只改程式時，裝套件那一層直接拿上次的，幾秒就好。先 `COPY . .` 的話，改一行程式就要全部重裝。
+2. 在容器裡，`localhost` 是**容器自己**，裡面沒有資料庫。同一組 Compose 的容器用服務的名字找彼此，`db` 就是資料庫那個容器；`5432` 是 PostgreSQL 在容器裡的埠，`5433` 只是開發時開放到你 Mac 上的埠。
+3. 資料表要先升到最新，後端才能用。`migrate` 做完就結束，跟一直開著的 `backend` 不一樣，所以單獨一個；`service_completed_successfully` 讓後端等它**成功**做完才開，遷移失敗的話後端就不開，不會用錯的資料表回應。
+4. Redis 不只放快取，還放**登入的手環**（session）和今天的 AI 次數。沒掛 volume 的話，每次更新程式重建容器，大家都被登出，AI 次數也歸零（對照實驗測過：資料不見了）。
+
+</details>
+
+#### 你的實作紀錄（2026-12-01）
+
+- `Dockerfile`、`.dockerignore`、`docker-compose.prod.yml` 跟教材一字不差（第 12 行一開始少了 `:?…`，問過之後改回來了）。
+- `database.py` 三行程式正確；上面那行註解還是舊的「`echo=True`：學習用」，建議改成新的，免得以後誤會成「永遠都印」。
+- `.gitignore`：`.env.prod` 加在最後一行，git 擋得住（`git check-ignore` 對到第 5 行）；但最後**沒有換行**，建議補一個 Enter（10 月 `.env` 被 commit 就是這個原因）。
+- 最外層 `.env`：`POSTGRES_PASSWORD` 48 個字（`openssl rand -hex 24`）。`backend/.env.prod`：兩把金鑰跟開發用的一樣、前後沒有空白；`SQL_ECHO=false`、`COOKIE_SECURE=false`。兩個檔案都不在 `git status` 裡。
+- 彩排：`migrate` 正常結束、`db`／`redis` healthy、`backend`／`worker` 在跑；Redis 重建過（第 ⑥ 點）；最後用 `down` 關掉，`travel-prod_pgdata`、`travel-prod_redisdata` 兩個 volume 還在（沒有加 `-v`）。映像檔 312 MB，跟開始前測的一樣。
+- 開發環境沒被動到，開發用的後端正常。
+- 問過的地方，已經補進上面的觀念和常見踩雷：`ENV PATH`／`PYTHONUNBUFFERED` 在做什麼（附實驗）、`${…:?…}` 不是註解、`docker compose ps` 要加 `-f` 才看得到正式環境。
