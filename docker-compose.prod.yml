@@ -61,9 +61,9 @@ services:
         condition: service_completed_successfully
       redis:
         condition: service_healthy
-    ports:
-      # 第 3 段上測試用：只有這台電腦連得到。第 3 段下有了前門（Caddy）就拿掉
-      - "127.0.0.1:8001:8000"
+    # ports:
+    #   # 第 3 段上測試用：只有這台電腦連得到。
+    #   - "127.0.0.1:8001:8000"
 
   worker:
     build: ./backend
@@ -79,6 +79,30 @@ services:
         condition: service_completed_successfully
       redis:
         condition: service_healthy
+    
+  frontend:
+    build:
+      context: ./frontend
+      # 建映像檔時就要給（Dockerfile 的 ARG）
+      args:
+        NEXT_PUBLIC_GOOGLE_MAPS_API_KEY: ${NEXT_PUBLIC_GOOGLE_MAPS_API_KEY:?在專案最外層的 .env 設定 NEXT_PUBLIC_GOOGLE_MAPS_API_KEY}
+        BACKEND_URL: http://backend:8000
+    image: travel-frontend
+    restart: unless-stopped
+    depends_on:
+      - backend
+
+  # 前門：只有它開放到外面（80 埠）
+  nginx:
+    image: nginx:1.30.6-alpine
+    restart: unless-stopped
+    ports:
+      - "80:80"
+    volumes:
+      # 把整個 nginx 資料夾放進去，蓋掉 Nginx 預設的設定（掛資料夾，不要只掛一個檔案）
+      - ./nginx:/etc/nginx/conf.d:ro
+    depends_on:
+      - frontend
 
 volumes:
   pgdata:

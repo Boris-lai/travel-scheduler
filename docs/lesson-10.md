@@ -1,6 +1,6 @@
 # 第 10 課：部署
 
-> **狀態**：第 1 段（升級 Next.js）✅ ／ 第 2 段上（程式的保護）✅ ／ 第 2 段下（Google Cloud 的上限）程式 ✅、Google 設定留到第 4 段上線前確認 ／ 第 3 段上（後端這一邊）✅ ／ 第 3 段下（前端、前門、記憶體）⏳
+> **狀態**：第 1 段（升級 Next.js）✅ ／ 第 2 段上（程式的保護）✅ ／ 第 2 段下（Google Cloud 的上限）程式 ✅、Google 設定留到第 4 段上線前確認 ／ 第 3 段上（後端這一邊）✅ ／ 第 3 段下（前端、前門、記憶體）✅ ／ 第 4 段（開 Lightsail 主機、上線）⏳
 > **日期**：2026-11-28 ～
 
 ---
@@ -23,7 +23,7 @@
 | 2 | 上線前的保護，拆成上下：上＝程式（AI 搜尋要登入、每天有上限；關掉測試用的後門）；下＝Google Cloud（預算警示、每天用量上限） | 一放上網路，誰都能用，要先防止 Google 帳單爆掉 |
 | 3 | 打包成 Docker：後端、worker、前端各做成映像檔，加上 PostgreSQL、Redis，用 Docker Compose 一起開；開發用的設定換成正式版的（不印 SQL、不自動重開……）；先在 Mac 上跑起來，量記憶體 | 自己電腦上能跑，放到主機上才會順 |
 | 4 | 開 Lightsail 主機、上線：建主機、固定 IP、防火牆、SSH、裝 Docker、把網站跑起來，先用 `http://IP` 打開。**開放之前先跑「上線前檢查清單」**（第 2 段下還沒確認的 Google 配額、預算提醒、金鑰限制） | 第一次「別人也看得到」 |
-| 5 | 網域＋HTTPS：買網域、指到主機、自動申請 HTTPS 憑證；金鑰限制只能自己的網域用 | 到這段再買網域就好 |
+| 5 | 網域＋HTTPS：買網域、指到主機、用 certbot 跟 Let's Encrypt 申請 HTTPS 憑證、設定自動更新；金鑰限制只能自己的網域用 | 到這段再買網域就好 |
 | 6 | 作品集收尾：示範帳號、首頁放幾個公開行程、給面試官看的 GitHub README、備份 | 讓面試官打開就能試、看得懂 |
 
 費用：Lightsail 2GB 每月約 12 美元（第 4 段開主機才開始算）；網域一年約 10～15 美元（第 5 段再買）；Google API 有第 2 段的限制，應該很少。
@@ -809,7 +809,7 @@ backend/router/search.py   ← 改：SITE_DAILY_LIMIT 改成 5
 | | 做什麼 |
 |---|---|
 | **上** | 後端這一邊：後端、worker、資料庫遷移共用一個映像檔，加上 PostgreSQL、Redis，用 `docker-compose.prod.yml` 一起開；正式環境不印 SQL |
-| 下 | 前端的映像檔、前門（Caddy），整個網站一起跑；量記憶體，決定 Lightsail 方案 |
+| 下 | 前端的映像檔、前門（Nginx），整個網站一起跑；量記憶體，決定 Lightsail 方案 |
 
 ## 第 3 段上：後端這一邊
 
@@ -1070,7 +1070,7 @@ services:
       redis:
         condition: service_healthy
     ports:
-      # 第 3 段上測試用：只有這台電腦連得到。第 3 段下有了前門（Caddy）就拿掉
+      # 第 3 段上測試用：只有這台電腦連得到。第 3 段下有了前門（Nginx）就拿掉
       - "127.0.0.1:8001:8000"
 
   worker:
@@ -1294,3 +1294,541 @@ travel-scheduler/
 - 彩排：`migrate` 正常結束、`db`／`redis` healthy、`backend`／`worker` 在跑；Redis 重建過（第 ⑥ 點）；最後用 `down` 關掉，`travel-prod_pgdata`、`travel-prod_redisdata` 兩個 volume 還在（沒有加 `-v`）。映像檔 312 MB，跟開始前測的一樣。
 - 開發環境沒被動到，開發用的後端正常。
 - 問過的地方，已經補進上面的觀念和常見踩雷：`ENV PATH`／`PYTHONUNBUFFERED` 在做什麼（附實驗）、`${…:?…}` 不是註解、`docker compose ps` 要加 `-f` 才看得到正式環境。
+
+## 第 3 段下：前端、前門（Nginx）、記憶體
+
+> 2026-12-02 決定：前門用 **Nginx**（業界最常見）。一開始用 Caddy 做過一次，Caddy 有了網域會自己申請 HTTPS，比較省事，之後有興趣可以另外學。換成 Nginx，第 5 段的 HTTPS 要多用 certbot 申請憑證、設定自動更新。
+
+### 開始前的測試結果（2026-12-02）
+
+我先在副本測過（金鑰都是**假的**，不會花錢）：
+
+| 測試 | 結果 |
+|---|---|
+| `up -d --build`（第一次建前端） | 97 秒；前端映像檔 210 MB；7 個容器，`migrate` 正常結束 |
+| 從前門 `http://localhost` 打首頁、`/api/explore` | 都是 200；回應標頭寫 `Server: nginx` |
+| 後端的 8001 | 關掉了：外面只進得來 80 埠 |
+| SSE 經過前門 | 心跳第 0、15、30 秒**即時**收到，沒有被存起來 |
+| 開容器時把 `BACKEND_URL` 改成不存在的網址 | 還是轉得到後端：這個設定在**建映像檔時**就寫死了 |
+| 瀏覽器從前門操作 | 顏色、字型正常；沒登入有提醒；註冊、建行程（直接跳到編輯頁）、分享連結變成 `http://localhost/share/…`、重新整理還是登入；登入後搜高雄 → 8 秒後「AI 找景點失敗了」經過前門送到瀏覽器（假金鑰，預期中的失敗）；沒有 500、主控台沒有錯誤（地圖的假金鑰不算） |
+| 整站開著的記憶體 | worker 119、backend 111、frontend 50、PostgreSQL 28、Redis 11、Nginx 9，合計 **約 330 MB** |
+| **建前端時**的記憶體 | `npm ci` 最高 340 MB；`npm run build` 最高 **約 1,270 MB** |
+| 限制只能用 1GB 去建前端 | 在「Running TypeScript」那一步被系統砍掉（`OOMKilled`） |
+
+**兩個 Nginx 的坑，都測過**：
+
+| 實驗 | 結果 |
+|---|---|
+| 前端容器重建、換了位址，Nginx 沒重開 | **一直回 502**：Nginx 還在連舊的位址；重開 Nginx 才好 |
+| 加上 `resolver 127.0.0.11 valid=10s;`，再做一次 | 第 3 秒起就是 200，Nginx 自己找到新位址 |
+| 只把**一個檔案**掛進 Nginx 容器，在外面改它 | 容器裡看到的是**舊的、只剩一半**的檔案，`nginx -t` 失敗 |
+| 改成掛**整個資料夾** | 改完，容器裡馬上看得到 |
+
+### 1. 學到的觀念
+
+#### 前門（反向代理）：百貨公司的服務台
+
+```
+瀏覽器 → Nginx（80 埠）→ 前端 Next.js（3000）→ 後端（8000）
+                              └─ 頁面自己做   └─ /api 轉給後端
+```
+
+客人都從同一個大門進來，服務台再帶到對的櫃位：
+
+- **只有 Nginx 開放到外面**。前端、後端、資料庫、Redis 都在裡面，外面連不到。
+- 之後的 HTTPS（第 5 段）**只要在 Nginx 這裡設定**，後面的人都不用管。
+- `/api` 還是交給前端轉（第 5 課的 rewrites），跟開發時一樣，所以 Nginx 只要一條規則：全部轉給前端。
+
+#### 前端的映像檔：分兩段建
+
+```dockerfile
+FROM node:24.22.3-alpine AS build   ← 第一段：裝全部套件、npm run build
+...
+FROM node:24.22.3-alpine            ← 第二段：只拿建好的成品
+COPY --from=build ... /app/.next/standalone ./
+```
+
+- 建的時候要全部的套件（包含 TypeScript、eslint 這些工具），`node_modules` 好幾百 MB；跑的時候只需要建好的成品。
+- `output: "standalone"`：`next build` 會另外放一份「只有跑起來需要的東西」（`server.js` 和它真的用到的套件），第二段只複製這份＋瀏覽器要下載的 `static`、`public`。前端映像檔 210 MB，開著只用 50 MB。
+
+#### 建的時候就決定的設定
+
+`NEXT_PUBLIC_GOOGLE_MAPS_API_KEY` 和 `BACKEND_URL`，Next.js 在 `npm run build` 時就**寫進建好的程式裡**（測過：開容器時改 `BACKEND_URL`，沒有用）。所以：
+
+- 它們要用 Dockerfile 的 `ARG`、Compose 的 `build.args` 給，不是 `environment`。
+- **改了這兩個，要重新建**（`up -d --build`），重開容器不會變。
+- 瀏覽器地圖的金鑰本來就會出現在網頁裡（第 7 課），寫進程式沒關係；後端的金鑰**不能**這樣做。
+
+#### Nginx 的設定檔
+
+```nginx
+server {
+    listen 80;              ← 聽 80 埠
+    server_name _;          ← 什麼網址都接（第 5 段改成你的網域）
+    server_tokens off;      ← 錯誤頁不寫出 Nginx 的版本
+    resolver 127.0.0.11 valid=10s;
+    set $frontend http://frontend:3000;
+    location / {            ← 所有網址
+        proxy_pass $frontend;        ← 轉給前端
+        proxy_set_header ...;        ← 告訴前端「原本是誰、從哪個網址來的」
+    }
+}
+```
+
+- 每一行最後要有 `;`，區塊用 `{ }` 包起來。少了 `;`，Nginx 會拒絕開（`nginx: [emerg] ...`）。
+- **`resolver` ＋ `set $frontend`**：Nginx 預設只在**開的時候**查一次 `frontend` 在哪，之後一直用同一個位址。更新網站時前端容器會重建、可能換位址，Nginx 就一直連到舊的，回 502（測過）。`resolver 127.0.0.11` 是 Docker 內建的通訊錄（DNS）；`proxy_pass` 用變數（`$frontend`），Nginx 才會每次去查，查到的位址只記 10 秒。
+- **掛整個資料夾**（`./nginx:/etc/nginx/conf.d`），不要只掛 `default.conf` 一個檔案：只掛一個檔案時，在外面改它，容器裡可能還看著舊的（測過）。
+
+#### SSE 經過 Nginx
+
+Nginx 預設會把後面送來的回應先存起來再送（buffering），網路上常說 SSE 要特別設定。測過我們的設定：心跳是**即時**的。後端在第 4 課加的 `X-Accel-Buffering: no` 這個 header，就是寫給 Nginx 這類前門看的「這個回應不要存」，前端轉送時也有一路帶過來（測過）。
+
+#### 記憶體：選 2GB
+
+| | 需要 |
+|---|---|
+| 整站開著 | 約 330 MB |
+| 在主機上建前端 | 約 1,270 MB（用 1GB 的限制建，被系統砍掉） |
+| 主機的作業系統、Docker 本身 | 另外還要一些 |
+
+更新網站時，舊的網站還在跑，同時在建新的前端：330 ＋ 1,270，再加上作業系統，接近 2GB。所以 **Lightsail 選 2GB 方案**，第 4 段再加一個 swap（拿硬碟當備用的記憶體）當保險。
+
+（另一種做法是在自己電腦建好映像檔、上傳到映像檔倉庫，主機只負責下載來跑，1GB 就夠。原專案就是這樣：GitHub Actions 建、推到 GHCR。步驟比較多，我們先在主機上直接建。）
+
+### 2. 實作步驟
+
+#### 步驟 25：`frontend/next.config.ts`
+
+整個換成：
+
+```ts
+import type { NextConfig } from "next";
+
+// 前端把 /api/... 轉給誰。開發時是你電腦上的 uvicorn；
+// 正式環境（Docker）建映像檔時給 http://backend:8000（Compose 裡後端的名字）
+const BACKEND_URL = process.env.BACKEND_URL ?? "http://localhost:8000";
+
+const nextConfig: NextConfig = {
+  // standalone：建好之後只留跑起來需要的檔案，Docker 映像檔比較小
+  output: "standalone",
+  // SSE 經過轉送時，壓縮會讓訊息被存起來、最後才一次送出，所以關掉
+  compress: false,
+  // 瀏覽器打 /api/... 到前端，由前端轉給後端
+  async rewrites() {
+    return [
+      {
+        source: "/api/:path*",
+        destination: `${BACKEND_URL}/api/:path*`,
+      },
+    ];
+  },
+  turbopack: {
+    rules: {
+      "*.css": {
+        loaders: ["@tailwindcss/turbopack"],
+        as: "*.css",
+      },
+    },
+  },
+};
+
+export default nextConfig;
+```
+
+改了三個地方：最上面多了 `BACKEND_URL`；多了 `output: "standalone"`；`rewrites` 的 `destination` 改用 `BACKEND_URL`。開發時沒有設定 `BACKEND_URL`，就跟以前一樣轉給 `http://localhost:8000`，`npm run dev` 不受影響。
+
+#### 步驟 26：新增 `frontend/Dockerfile`
+
+```dockerfile
+# 前端的映像檔，分兩段：
+# 第一段「建」：裝全部套件、npm run build（工具很多、很大）
+# 第二段「跑」：只拿建好的成品，映像檔小很多
+
+# ---------- 第一段：建 ----------
+FROM node:24.22.3-alpine AS build
+WORKDIR /app
+
+# 先只複製套件清單、裝套件（跟後端一樣：只改程式時，這一層直接用上次的）
+COPY package.json package-lock.json ./
+RUN npm ci
+
+COPY . .
+
+# 這兩個要在「建」的時候就知道：Next.js 會把它們寫進建好的程式裡
+# NEXT_PUBLIC_GOOGLE_MAPS_API_KEY：瀏覽器地圖的金鑰
+# BACKEND_URL：/api 要轉給誰（next.config.ts 用）
+ARG NEXT_PUBLIC_GOOGLE_MAPS_API_KEY
+ARG BACKEND_URL
+ENV NEXT_PUBLIC_GOOGLE_MAPS_API_KEY=$NEXT_PUBLIC_GOOGLE_MAPS_API_KEY \
+    BACKEND_URL=$BACKEND_URL \
+    NEXT_TELEMETRY_DISABLED=1
+RUN npm run build
+
+# ---------- 第二段：跑 ----------
+FROM node:24.22.3-alpine
+WORKDIR /app
+
+ENV NODE_ENV=production \
+    NEXT_TELEMETRY_DISABLED=1 \
+    HOSTNAME=0.0.0.0 \
+    PORT=3000
+
+# standalone：server.js 和它真的用到的套件；static、public：瀏覽器要下載的檔案
+# --chown=node:node：檔案交給 node 這個使用者（不用最高權限跑）
+COPY --from=build --chown=node:node /app/.next/standalone ./
+COPY --from=build --chown=node:node /app/.next/static ./.next/static
+COPY --from=build --chown=node:node /app/public ./public
+
+USER node
+CMD ["node", "server.js"]
+```
+
+- `npm ci`：照 `package-lock.json` 裝，版本跟你電腦上一模一樣（跟後端的 `uv sync --locked` 一樣的意思）。
+- `HOSTNAME=0.0.0.0`：讓 Next.js 接受從其他容器（Nginx）連進來的連線（Next.js 官方的 Docker 範例也這樣設）。
+- `node` 是 Node 官方映像檔裡本來就有的使用者，不用自己建。
+
+#### 步驟 27：新增 `frontend/.dockerignore`
+
+```
+node_modules/
+.next/
+.env*
+.DS_Store
+tsconfig.tsbuildinfo
+```
+
+`.env*` 會擋掉 `frontend/.env.local`：地圖金鑰改由 Compose 的 `build.args` 給，不從這個檔案進去。
+
+#### 步驟 28：新增 `nginx/default.conf`
+
+在**專案最外層**新增一個資料夾 `nginx`，裡面放 `default.conf`：
+
+```nginx
+# 前門：所有人都從這裡進來（80 埠），再轉給前端（Next.js）。/api 由前端再轉給後端
+# 第 5 段有了網域，再加上 HTTPS（443 埠）
+server {
+    listen 80;
+    server_name _;
+
+    # 錯誤頁不要寫出 Nginx 的版本號（少給別人一點資訊）
+    server_tokens off;
+
+    # 用 Docker 內建的通訊錄（DNS，127.0.0.11）查 frontend 在哪裡，查到的結果只記 10 秒。
+    # 更新網站時前端容器會重建、可能換位址；不這樣寫，Nginx 會一直連舊的位址，回 502
+    resolver 127.0.0.11 valid=10s;
+    set $frontend http://frontend:3000;
+
+    location / {
+        proxy_pass $frontend;
+        proxy_http_version 1.1;
+
+        # 把「原本連進來的是誰、用哪個網址」告訴後面的前端
+        proxy_set_header Host $host;
+        proxy_set_header X-Real-IP $remote_addr;
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+        proxy_set_header X-Forwarded-Proto $scheme;
+    }
+}
+```
+
+#### 步驟 29：`docker-compose.prod.yml` 改兩個地方
+
+**① 刪掉** `backend` 底下這三行（前門有了，不用再開 8001）：
+
+```yaml
+    ports:
+      # 第 3 段上測試用：只有這台電腦連得到。第 3 段下有了前門（Nginx）就拿掉
+      - "127.0.0.1:8001:8000"
+```
+
+**② 加上** `frontend`、`nginx`：在最下面 `volumes:` 的**上面**（`worker` 那一段的下面，空一行）加：
+
+```yaml
+  frontend:
+    build:
+      context: ./frontend
+      # 建映像檔時就要給（Dockerfile 的 ARG）
+      args:
+        NEXT_PUBLIC_GOOGLE_MAPS_API_KEY: ${NEXT_PUBLIC_GOOGLE_MAPS_API_KEY:?在專案最外層的 .env 設定 NEXT_PUBLIC_GOOGLE_MAPS_API_KEY}
+        BACKEND_URL: http://backend:8000
+    image: travel-frontend
+    restart: unless-stopped
+    depends_on:
+      - backend
+
+  # 前門：只有它開放到外面（80 埠）
+  nginx:
+    image: nginx:1.30.6-alpine
+    restart: unless-stopped
+    ports:
+      - "80:80"
+    volumes:
+      # 把整個 nginx 資料夾放進去，蓋掉 Nginx 預設的設定（掛資料夾，不要只掛一個檔案）
+      - ./nginx:/etc/nginx/conf.d:ro
+    depends_on:
+      - frontend
+
+```
+
+<details>
+<summary>改完的完整檔案（對照用）</summary>
+
+```yaml
+# 正式環境：整個網站一起開（第 10 課）
+# 開：docker compose -f docker-compose.prod.yml up -d --build
+# name：專案名字。跟開發用的 docker-compose.yml 分開，容器、資料庫的資料都不會混在一起
+name: travel-prod
+
+services:
+  db:
+    image: postgres:17-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: travel
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?在專案最外層的 .env 設定 POSTGRES_PASSWORD}
+      POSTGRES_DB: travel_scheduler
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U travel -d travel_scheduler"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  redis:
+    image: redis:7-alpine
+    restart: unless-stopped
+    # 登入的手環（session）存在 Redis。資料放在 volume（redisdata），容器重建也不會不見；
+    # appendonly：每個改動馬上記進硬碟，主機突然當機也只會掉一點點
+    command: redis-server --appendonly yes
+    volumes:
+      - redisdata:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  # 資料庫遷移：開站前跑一次 alembic upgrade head，跑完就結束
+  migrate:
+    build: ./backend
+    image: travel-backend
+    env_file: ./backend/.env.prod
+    environment:
+      DATABASE_URL: postgresql+psycopg://travel:${POSTGRES_PASSWORD}@db:5432/travel_scheduler
+      REDIS_URL: redis://redis:6379/0
+    command: alembic upgrade head
+    depends_on:
+      db:
+        condition: service_healthy
+
+  backend:
+    build: ./backend
+    image: travel-backend
+    restart: unless-stopped
+    env_file: ./backend/.env.prod
+    environment:
+      DATABASE_URL: postgresql+psycopg://travel:${POSTGRES_PASSWORD}@db:5432/travel_scheduler
+      REDIS_URL: redis://redis:6379/0
+    # 不加 --reload：正式環境不會改程式，不用盯著檔案
+    command: uvicorn main:app --host 0.0.0.0 --port 8000
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+      redis:
+        condition: service_healthy
+
+  worker:
+    build: ./backend
+    image: travel-backend
+    restart: unless-stopped
+    env_file: ./backend/.env.prod
+    environment:
+      DATABASE_URL: postgresql+psycopg://travel:${POSTGRES_PASSWORD}@db:5432/travel_scheduler
+      REDIS_URL: redis://redis:6379/0
+    command: celery -A worker.tasks worker --loglevel=info --pool=solo
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+      redis:
+        condition: service_healthy
+
+  frontend:
+    build:
+      context: ./frontend
+      # 建映像檔時就要給（Dockerfile 的 ARG）
+      args:
+        NEXT_PUBLIC_GOOGLE_MAPS_API_KEY: ${NEXT_PUBLIC_GOOGLE_MAPS_API_KEY:?在專案最外層的 .env 設定 NEXT_PUBLIC_GOOGLE_MAPS_API_KEY}
+        BACKEND_URL: http://backend:8000
+    image: travel-frontend
+    restart: unless-stopped
+    depends_on:
+      - backend
+
+  # 前門：只有它開放到外面（80 埠）
+  nginx:
+    image: nginx:1.30.6-alpine
+    restart: unless-stopped
+    ports:
+      - "80:80"
+    volumes:
+      # 把整個 nginx 資料夾放進去，蓋掉 Nginx 預設的設定（掛資料夾，不要只掛一個檔案）
+      - ./nginx:/etc/nginx/conf.d:ro
+    depends_on:
+      - frontend
+
+volumes:
+  pgdata:
+  redisdata:
+```
+
+</details>
+
+#### 步驟 30：最外層 `.env` 加地圖金鑰
+
+用編輯器打開**專案最外層**的 `.env`，在 `POSTGRES_PASSWORD` 下面加一行（金鑰從 `frontend/.env.local` 複製）：
+
+```
+NEXT_PUBLIC_GOOGLE_MAPS_API_KEY=跟 frontend/.env.local 裡的一樣
+```
+
+#### 步驟 31：在你的 Mac 上彩排整個網站
+
+**① 建、開**（第一次建前端大約 2 分鐘）：
+
+```bash
+cd ~/Desktop/travel-scheduler
+docker compose -f docker-compose.prod.yml up -d --build
+```
+
+最後幾行會有 `npm warn deprecated eslint` 之類的警告，是開發工具的，不用管。
+
+**② 看狀態**：
+
+```bash
+docker compose -f docker-compose.prod.yml ps -a
+```
+
+7 個：`migrate` 是 `Exited (0)`，`nginx`、`frontend`、`backend`、`worker` 是 `Up`，`db`、`redis` 是 `Up (healthy)`。
+
+**③ 打開網站**：http://127.0.0.1 （**不用打埠號**，就是 80）
+
+- 用 `127.0.0.1`，不要用 `localhost`：跟第 3 段上一樣，免得蓋掉開發網站（`localhost:3000`）的登入。
+- 首頁的顏色、字型、會畫出來的路線都正常。
+
+**④ 登入第 3 段上註冊的帳號**：`prod@example.com`、`prodtest123`（如果當時用了別的，就用你註冊的那一組）
+
+- 資料在 volume 裡，`down` 再 `up` 也還在。「我的行程」看得到第 3 段上建的「彩排行程」。
+- 點進去 → 編輯頁打得開 →「產生分享連結」→ 連結是 `http://127.0.0.1/share/…`。
+
+**不要**在這裡登入後搜資料庫沒有的城市（這個資料庫是空的，搜什麼都會派 AI，用的是真的金鑰）。
+
+**⑤ 地圖**：編輯頁的地圖會寫「Oops! Something went wrong」。這是正常的：瀏覽器地圖的金鑰只允許 `http://localhost:3000/*`（第 7 課設的），彩排的網址是 `http://127.0.0.1`。想看到地圖的話（可以跳過）：Google Cloud →「API 和服務」→「憑證」→ 瀏覽器地圖那把金鑰 →「網站」限制多加一行 `http://127.0.0.1/*` → 儲存，等幾分鐘再重新整理。
+
+**⑥ SSE 經過前門是即時的**：
+
+```bash
+curl -N http://127.0.0.1/api/search/stream/test
+```
+
+馬上印出一行 `: heartbeat`，之後每 15 秒一行。看到兩、三行就按 `Ctrl + C`。
+
+**⑦ 記憶體**：
+
+```bash
+docker stats --no-stream
+```
+
+`travel-prod-...` 那 6 個加起來大約 330 MB。
+
+**⑧ 開發網站沒被動到**：http://localhost:3000 照常能用，還是登入狀態。
+
+**⑨ 關掉**：
+
+```bash
+docker compose -f docker-compose.prod.yml down
+```
+
+（一樣不要加 `-v`。）
+
+### 3. 這一段結束後的資料夾
+
+```
+travel-scheduler/
+├── .env                       ← 改：多了 NEXT_PUBLIC_GOOGLE_MAPS_API_KEY（不進 git）
+├── docker-compose.prod.yml    ← 改：拿掉 8001；多了 frontend、nginx
+├── nginx/
+│   └── default.conf           ← 新增：前門的設定
+└── frontend/
+    ├── .dockerignore          ← 新增
+    ├── Dockerfile             ← 新增
+    └── next.config.ts         ← 改：standalone、BACKEND_URL
+```
+
+### 4. 跟原專案對照
+
+| 項目 | 原專案 | 我們 |
+|---|---|---|
+| 前端映像檔 | 一段：`npm install`、`npm run build`、`npm start`，整包 `node_modules` 都在裡面 | 兩段：`npm ci` 建好，只留 standalone 的成品，用 `node` 使用者跑 |
+| Nginx 怎麼轉 | `/api` 直接轉給後端（SSE 另外一段設定 `proxy_buffering off`）、`/docs` 也開放、圖片和 CSS 快取 30 天 | 全部轉給前端，`/api` 由前端轉（跟開發時一樣）；`/docs` 不開放 |
+| 前端容器換位址 | 沒有 `resolver`：更新後可能一直 502，要重開 Nginx | `resolver 127.0.0.11` ＋ 變數，自己找到新位址（測過） |
+| 映像檔在哪裡建 | GitHub Actions 建好、推到 GHCR | 在主機上直接建（所以選 2GB） |
+
+### 5. 常見踩雷
+
+| 症狀 | 原因 | 解法 |
+|---|---|---|
+| 最後一行 `required variable NEXT_PUBLIC_GOOGLE_MAPS_API_KEY is missing a value` | 最外層 `.env` 沒加 | 步驟 30 |
+| `Bind for 0.0.0.0:80 failed: port is already allocated` | 80 埠被別的程式佔走 | `lsof -iTCP:80 -sTCP:LISTEN` 看是誰 |
+| 剛開完打開網站是 `502 Bad Gateway` | 前端還在開（幾秒） | 等幾秒重新整理 |
+| 更新前端之後一直 `502`，重開 Nginx 才好 | 少了 `resolver`、`set $frontend` 那兩行，或 `proxy_pass` 沒有用 `$frontend`（測過） | 對照步驟 28 |
+| `nginx` 一直重開，記錄有 `nginx: [emerg] ...` | 設定檔打錯，最常見是少了 `;` 或 `}` | `docker compose -f docker-compose.prod.yml logs nginx` 看是第幾行 |
+| 改了 `nginx/default.conf` 沒效果 | Nginx 還在用舊的設定 | `docker compose -f docker-compose.prod.yml restart nginx` |
+| 改了 `.env` 的地圖金鑰，網站還是舊的 | 金鑰是建的時候寫進去的 | `up -d --build` 重新建 |
+| 地圖「Oops! Something went wrong」 | 瀏覽器金鑰的網站限制沒有這個網址 | 步驟 31 ⑤（可以跳過） |
+| 回開發網站變成沒登入 | 用 `localhost` 打開彩排網站 | 彩排用 `127.0.0.1` |
+| 首頁打得開，但沒有顏色、字型 | `Dockerfile` 第二段少了複製 `.next/static` | 對照步驟 26 |
+
+### 📌 這一段的 3 個重點
+
+1. **前門（Nginx）**：只有它開放 80 埠，全部轉給前端；`resolver 127.0.0.11` 讓它在前端換位址後還找得到（不然會 502）。
+2. **前端分兩段建、只留 standalone**：`NEXT_PUBLIC_*` 和 `BACKEND_URL` 是**建的時候**寫進去的，改了要 `--build`。
+3. **建前端要約 1.3GB 記憶體**：1GB 的主機建不起來，所以選 2GB，第 4 段再加 swap。
+
+### 6. 小測驗
+
+（提示：每題都可以用「如果不這樣做，會發生什麼壞事？」來想。）
+
+1. 為什麼只有 Nginx 開放 80 埠，前端、後端都不開放到外面？
+2. 前端映像檔為什麼分兩段建？
+3. 改了最外層 `.env` 的地圖金鑰，`docker compose -f docker-compose.prod.yml restart frontend` 為什麼沒用？
+4. Nginx 設定裡的 `resolver 127.0.0.11 valid=10s;` 拿掉會怎樣？
+
+<details>
+<summary>點開看解答</summary>
+
+1. 大門只有一個，比較好管：HTTPS 只要在 Nginx 設定一次；後端、資料庫外面連不到，就不會被人直接亂打（例如繞過前端直接打 `/docs`）。
+2. 建的時候要全部的套件和工具（好幾百 MB），跑的時候只需要建好的成品。第二段只複製 standalone 的成品，映像檔小、開著也只用 50 MB，主機的硬碟和記憶體都省。
+3. 地圖金鑰是 `npm run build` 時寫進程式裡的，重開容器還是同一份建好的程式。要 `up -d --build` 重新建（測過：開容器時改設定沒有用）。
+4. Nginx 只在開的時候查一次 `frontend` 的位址。更新網站時前端容器重建、換了位址，Nginx 還是連舊的，一直回 502，要手動重開 Nginx 才會好（測過）。
+
+</details>
+
+#### 你的實作紀錄（2026-12-02）
+
+- `frontend/Dockerfile`、`frontend/.dockerignore`、`nginx/default.conf` 跟教材一字不差。
+- `next.config.ts`：程式一樣；`rewrites` 上面的註解改成自己的寫法，多標了 3000、8000，意思正確。
+- `docker-compose.prod.yml`：`frontend`、`nginx` 兩段一字不差。`backend` 的 8001 是**註解掉**，不是刪掉，效果一樣（埠真的關了，`127.0.0.1:8001` 連不到）。`worker` 下面那個空行多了 4 個空白，不影響。
+- 最外層 `.env`：多了 `NEXT_PUBLIC_GOOGLE_MAPS_API_KEY`，跟 `frontend/.env.local` 的一樣（只比對、沒印出來）。
+- tsc、eslint 都過；`docker compose config --quiet` 沒有錯誤。
+- 彩排（你建過一次，我再開一次驗證）：
+  - 7 個容器都對（`migrate` 是 `Exited (0)`）。
+  - 首頁 200，CSS 也拿得到。
+  - `Server` 標頭只有 `nginx`，沒有版本號；`/docs` 是 404。
+  - 用 `prod@example.com` 登入成功，「彩排行程」還在。
+  - SSE 一連上就收到 `: heartbeat`。
+  - 前端重建之後，只有第 1 次 502（前端還在開），第 2 次就 200，不用重開 Nginx。
+  - 6 個容器加起來大約 316 MB（前端 52 MB）。
+  - 開發網站 `localhost:3000` 照常 200。
+  - 最後用 `down` 關掉，沒有加 `-v`。
+- 前端映像檔 210 MB。
