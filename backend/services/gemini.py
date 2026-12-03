@@ -10,7 +10,13 @@ load_dotenv()
 client = genai.Client(api_key=os.getenv("GEMINI_API_KEY"))
 
 # 依序嘗試：前一個忙線（503）就換下一個
-MODELS = ["gemini-3.5-flash", "gemini-3-flash-preview"]
+MODELS = [
+    "gemini-3.5-flash",
+    "gemini-3.6-flash",
+    "gemini-3-flash-preview",
+    "gemini-3.5-flash-lite",
+]
+
 GEMINI_ROUNDS = 2  # 每個模型都忙線，就等 10 秒，從頭再試一輪
 PROMPT = """以下是一篇關於「{location}」的旅遊文章。
 
