@@ -1,5 +1,5 @@
 import os
-
+import time
 from dotenv import load_dotenv
 from google import genai
 from google.genai import errors, types
@@ -11,7 +11,7 @@ client = genai.Client(api_key=os.getenv("GEMINI_API_KEY"))
 
 # 依序嘗試：前一個忙線（503）就換下一個
 MODELS = ["gemini-3.5-flash", "gemini-3-flash-preview"]
-
+GEMINI_ROUNDS = 2  # 每個模型都忙線，就等 10 秒，從頭再試一輪
 PROMPT = """以下是一篇關於「{location}」的旅遊文章。
 
 # 任務
@@ -41,19 +41,23 @@ class AttractionAI(BaseModel):
 
 def extract_attractions(article: str, location: str) -> list[AttractionAI]:
     prompt = PROMPT.format(location=location, article=article)
-    for model in MODELS:
-        try:
-            resp = client.models.generate_content(
-                model=model,
-                contents=prompt,
-                config=types.GenerateContentConfig(
-                    response_mime_type="application/json",
-                    response_schema=list[AttractionAI],
-                ),
-            )
-            return resp.parsed
-        except errors.ServerError as e:
-            print(f"⚠️ {model} 暫時無法使用（{e.code}），換下一個模型")
+    for round_no in range(1, GEMINI_ROUNDS + 1):
+        for model in MODELS:
+            try:
+                resp = client.models.generate_content(
+                    model=model,
+                    contents=prompt,
+                    config=types.GenerateContentConfig(
+                        response_mime_type="application/json",
+                        response_schema=list[AttractionAI],
+                    ),
+                )
+                return resp.parsed
+            except errors.ServerError as e:
+                print(f"⚠️ {model} 暫時無法使用（{e.code}），換下一個模型")
+        if round_no < GEMINI_ROUNDS:
+            print("⏳ 模型都在忙，等 10 秒再試一輪")
+            time.sleep(10)
     raise RuntimeError("Gemini 的模型都暫時無法使用，請稍後再試")
 
 
