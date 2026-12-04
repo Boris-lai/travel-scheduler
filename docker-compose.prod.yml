@@ -101,6 +101,9 @@ services:
     volumes:
       # 把整個 nginx 資料夾放進去，蓋掉 Nginx 預設的設定（掛資料夾，不要只掛一個檔案）
       - ./nginx:/etc/nginx/conf.d:ro
+      # Let's Encrypt 驗證網域用的檔案：主機上的 certbot 寫進去，Nginx 只讀
+      - /var/www/certbot:/var/www/certbot:ro
+
     depends_on:
       - frontend
 
