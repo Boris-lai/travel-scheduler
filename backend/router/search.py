@@ -90,6 +90,8 @@ def search(
             "destinations": existing,
         }
     today = datetime.now(TAIPEI).date().isoformat()  # 例如 2026-11-29
+    user_key = f"ai_quota:user:{user.id}:{today}"
+    site_key = f"ai_quota:site:{today}"
     # 先算自己的、再算全站的：自己的用完了，就不會再吃掉全站的額度
     if not use_quota(f"ai_quota:user:{user.id}:{today}", USER_DAILY_LIMIT):
         return {
@@ -98,7 +100,8 @@ def search(
             "message": f"你今天的 AI 搜尋用完了（每人每天 {USER_DAILY_LIMIT} 次），明天再來。",
             "destinations": existing,
         }
-    if not use_quota(f"ai_quota:site:{today}", SITE_DAILY_LIMIT):
+    if not use_quota(site_key, SITE_DAILY_LIMIT):
+        redis_client.decr(user_key)  # 全站用完了、沒派 AI：剛剛扣的自己的那一次還回去
         return {
             "location": location,
             "status": "limit_reached",
@@ -107,7 +110,8 @@ def search(
         }
 
     # 都過了：把工作丟進訂單夾，馬上回一個號碼牌
-    task = ingest_location_task.delay(location)
+    # 把兩個次數的鑰匙也交給 worker：失敗的話，它會把次數還回去
+    task = ingest_location_task.delay(location, [user_key, site_key])
     return {
         "location": location,
         "status": "processing",

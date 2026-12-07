@@ -1,5 +1,4 @@
-import requests
-from fastapi import APIRouter, HTTPException, Query
+from fastapi import APIRouter, Query
 
 from schemas.leg import LegEstimate, TravelMode
 from services.legs import estimate_leg
@@ -15,7 +14,5 @@ def leg_estimate(
     to_lat: float = Query(ge=-90, le=90),
     to_lng: float = Query(ge=-180, le=180),
 ):
-    try:
-        return estimate_leg(from_lat, from_lng, to_lat, to_lng, mode)
-    except requests.RequestException:
-        raise HTTPException(status_code=502, detail="Google 路線查詢失敗，請稍後再試")
+    # Google 出錯時 estimate_leg 自己會改用直線估算，這裡不用再接錯誤
+    return estimate_leg(from_lat, from_lng, to_lat, to_lng, mode)
