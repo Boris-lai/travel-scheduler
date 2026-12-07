@@ -3,3 +3,6 @@ __pycache__/
 .env
 .env.*
 .DS_Store
+tests/
+.pytest_cache/
+.ruff_cache/

@@ -4,8 +4,7 @@ from sqlalchemy.orm import Session
 
 from core.database import get_db
 from core.redis import redis_client
-from router import auth, destinations, itinerary, legs, search, trips, places, share
-
+from router import auth, destinations, itinerary, legs, places, search, share, trips
 
 app = FastAPI()
 

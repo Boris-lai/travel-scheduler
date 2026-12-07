@@ -16,3 +16,41 @@ dependencies = [
     "sqlalchemy>=2.1.6",
     "uvicorn>=0.54.0",
 ]
+
+[dependency-groups]
+dev = [
+    "httpx2>=2.18.1",
+    "pytest>=9.2.0",
+    "ruff>=0.17.6",
+]
+
+# ---------- ruff：檢查程式寫法（第 11 課） ----------
+[tool.ruff]
+# Alembic 自動產生的遷移檔不檢查：是工具寫的，不是我們寫的
+extend-exclude = ["alembic/versions"]
+# 我們自己的程式放在這兩個地方：排 import 順序時，ruff 才分得出哪些是自己的
+src = [".", "tests"]
+
+[tool.ruff.lint.isort]
+# backend 裡剛好有一個叫 alembic 的資料夾（放遷移檔），ruff 會誤以為 alembic 套件是我們自己的
+known-third-party = ["alembic"]
+
+[tool.ruff.lint.flake8-bugbear]
+# 參數的預設值寫 Depends(...)、Query(...) 是 FastAPI 官方的寫法，不是錯誤
+extend-immutable-calls = [
+    "fastapi.Depends",
+    "fastapi.Query",
+    "fastapi.Header",
+    "fastapi.Cookie",
+]
+
+[tool.ruff.lint.per-file-ignores]
+# conftest.py 要先設定環境變數，才能 import 我們的程式，所以 import 不在檔案最上面（E402）
+"tests/conftest.py" = ["E402"]
+
+# ---------- pytest：測試（第 11 課） ----------
+[tool.pytest.ini_options]
+# 測試放在 tests 資料夾
+testpaths = ["tests"]
+# 從 backend 這一層開始找 import（才找得到 core、router、main…）
+pythonpath = ["."]

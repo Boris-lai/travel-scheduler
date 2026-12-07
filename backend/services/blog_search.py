@@ -4,7 +4,6 @@ import time
 from ddgs import DDGS
 from ddgs.exceptions import DDGSException
 
-
 # 閘門 1：這些網站不是旅遊部落格（社群、訂房、新聞、廣告…）
 EXCLUDED_DOMAINS = [
     "google", "facebook", "youtube", "instagram", "wikipedia",
