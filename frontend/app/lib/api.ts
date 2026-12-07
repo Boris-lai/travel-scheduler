@@ -43,6 +43,10 @@ async function apiFetch<T>(path: string, init?: RequestInit): Promise<T> {
   });
 
   if (!res.ok) {
+    // 429：Nginx 說「太快了」（用到 Google 額度的 API 有限制速度）。它回的是一頁 HTML，沒有 detail
+    if (res.status === 429) {
+      throw new Error("操作太頻繁了，請等一下再試");
+    }
     // 後端的錯誤訊息放在 detail 裡，例如「找不到這個行程」
     const body = await res.json().catch(() => null);
     throw new Error(

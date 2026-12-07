@@ -18,7 +18,7 @@ celery_app.conf.update(
 
 
 @celery_app.task(bind=True)
-def ingest_location_task(self, location: str) -> int:
+def ingest_location_task(self, location: str, quota_keys: list[str] | None = None) -> int:
     channel = f"task_done:{self.request.id}"  # 每張單有自己的廣播頻道
     try:
         # worker 是另一個獨立的程式，沒有 FastAPI 的 Depends(get_db)，要自己開 Session
@@ -26,6 +26,9 @@ def ingest_location_task(self, location: str) -> int:
         with SessionLocal() as db:
             added = ingest_location(db, location)
     except Exception as e:
+        # 失敗了不算次數：把派 AI 時扣掉的次數（自己的、全站的）還回去
+        for key in quota_keys or []:
+            redis_client.decr(key)
         redis_client.publish(channel, json.dumps(
             {"status": "failed", "error": str(e)}, ensure_ascii=False))
         raise  # 繼續往外丟，讓 Celery 把這張單標成 FAILURE

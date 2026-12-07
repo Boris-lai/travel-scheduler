@@ -73,8 +73,12 @@ def straight_estimate(a_lat: float, a_lng: float, b_lat: float, b_lng: float, mo
 
 
 def estimate_leg(a_lat: float, a_lng: float, b_lat: float, b_lng: float, mode: str) -> dict:
-    """一段路要多久：先問 Google，Google 找不到路線才用直線估算"""
-    route = google_route(a_lat, a_lng, b_lat, b_lng, mode)
+    """一段路要多久：先問 Google。Google 找不到路線、或 Google 出錯（例如今天的額度用完），就用直線估算"""
+    try:
+        route = google_route(a_lat, a_lng, b_lat, b_lng, mode)
+    except requests.RequestException as e:
+        print(f"⚠️ Google 路線查詢失敗，改用直線估算：{e}")
+        route = None
     if route is None:
         return straight_estimate(a_lat, a_lng, b_lat, b_lng, mode)
     return route

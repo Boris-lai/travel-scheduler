@@ -121,13 +121,13 @@ export default function Home() {
 
       {isError && (
         <p className="mb-4 rounded-md border-l-4 border-[#E5302F] bg-board p-3">
-          搜尋失敗：請確認後端（uvicorn）有在跑
+          搜尋失敗，請稍後再試
         </p>
       )}
 
       {taskFailed && (
         <p className="mb-4 rounded-md border-l-4 border-[#E5302F] bg-board p-3">
-          AI 找景點失敗了，請重新整理頁面後再搜一次
+          AI 找景點失敗了（這次不算次數），請重新整理頁面後再搜一次
         </p>
       )}
 
