@@ -5,7 +5,7 @@ from sqlalchemy.orm import Session
 
 from core.database import get_db
 from core.security import get_session_user_id
-from models import User, Trip
+from models import Trip, User
 
 
 def get_optional_user(

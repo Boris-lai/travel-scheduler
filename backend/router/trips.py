@@ -19,7 +19,6 @@ from schemas.trip import (
 )
 from services.places import place_details
 
-
 router = APIRouter()
 
 

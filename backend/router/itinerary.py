@@ -11,7 +11,6 @@ from schemas.itinerary import (
     ItineraryItemOut,
 )
 
-
 router = APIRouter()
 
 
