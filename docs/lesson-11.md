@@ -699,7 +699,7 @@ Mac 的開發用 PostgreSQL
 
 | 測試 | 結果 |
 |---|---|
-| 要用的 action 現在最新的版本 | `actions/checkout` v7、`astral-sh/setup-uv` v10、`actions/setup-node` v7。三個都已經用 Node 24 跑，**不用**像原專案那樣加 `FORCE_JAVASCRIPT_ACTIONS_TO_NODE24` |
+| 要用的 action 現在最新的版本 | `actions/checkout` v7、`astral-sh/setup-uv` v10.4.2、`actions/setup-node` v7。setup-uv **只有完整版本號的標籤**（`v10.4.2`），沒有 `v10`（這點我沒測到，2026-12-08 在 GitHub 上才踩到，見踩雷）。三個都已經用 Node 24 跑，**不用**像原專案那樣加 `FORCE_JAVASCRIPT_ACTIONS_TO_NODE24` |
 | 後端：`uv sync --locked` | 照 `uv.lock` 裝好，沒有 `.env` 也沒問題 |
 | 後端：`ruff check .` | `All checks passed!` |
 | 後端：`pytest`（全新的資料庫，沒有任何金鑰） | **14 passed**。`conftest.py` 自己給假金鑰、用 Alembic 建表，不用另外準備什麼 |
@@ -838,7 +838,8 @@ jobs:
       - uses: actions/checkout@v7
 
       # 裝 uv（跟 Mac、Dockerfile 同一版）和 Python 3.13；裝過的套件會存起來，下次比較快
-      - uses: astral-sh/setup-uv@v10
+      # setup-uv 沒有「@v10」這種只寫大版本的標籤，要寫完整的版本號
+      - uses: astral-sh/setup-uv@v10.4.2
         with:
           version: "0.12.2"
           python-version: "3.13"
@@ -1038,6 +1039,7 @@ travel-scheduler 專案
 | 症狀 | 原因 | 解法 |
 |---|---|---|
 | 三個 job 都是 2～3 秒就 ❌，寫著 `The job was not started because your account is locked due to a billing issue`（2026-12-08 遇到） | 不是程式或工作流程檔的問題，工作**根本沒開始**：GitHub 帳號的付款有狀況（扣款失敗、過期沒付、或是訂 Copilot／調高預算時的「預先授權」沒過），整個帳號的 Actions 都被鎖住，**公開的 repo 也一樣** | 右上角頭像 → **Settings** → **Billing & Licensing**：先看有沒有欠款或付款問題；再到 **Payment information** 把付款方式更新（**Edit**），GitHub 會重新授權，成功就自動解鎖（付款最多 24 小時）。看不到任何要處理的東西，就到 [GitHub Support](https://support.github.com) 請他們檢查。解鎖後：Actions 頁面點 **Re-run all jobs**，或 `gh workflow run ci.yml` |
+| 後端的 job 2 秒就 ❌：`Unable to resolve action astral-sh/setup-uv@v10, unable to find version v10`（2026-12-08 遇到） | `@` 後面是版本的「標籤」。`actions/checkout`、`actions/setup-node` 有 `v7` 這種只寫大版本的標籤（會一直指向最新的 v7.x）；**setup-uv 沒有**，只有 `v10.4.2` 這種完整的版本號 | 改成 `astral-sh/setup-uv@v10.4.2`。更嚴格的寫法是寫 commit 的編號（SHA，setup-uv 的說明就是這樣寫），標籤可以被搬動，SHA 不行 |
 | push 了，Actions 頁面什麼都沒有 | 檔案位置不對：要是 `.github/workflows/ci.yml`（前面有點、workflows 有 s） | `git ls-files .github` 看路徑對不對 |
 | Actions 頁面寫 `Invalid workflow file` | YAML 縮排錯了（用了 Tab，或沒對齊） | 對照步驟 9，用空格對齊 |
 | `uv sync --locked` 失敗：`The lockfile at uv.lock needs to be updated` | 改了 `pyproject.toml`，`uv.lock` 沒更新或沒 commit | Mac 上 `uv lock`，`uv.lock` 一起 commit |
