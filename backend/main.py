@@ -25,5 +25,5 @@ app.include_router(share.router)
 @app.get("/api/health")
 def health(db: Session = Depends(get_db)):
     db.execute(text("select 1"))
-    redis_client.pint()
+    redis_client.ping()
     return {"status": "ok"}
