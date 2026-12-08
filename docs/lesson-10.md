@@ -1,6 +1,6 @@
 # 第 10 課：部署
 
-> **狀態**：第 1 段（升級 Next.js）✅ ／ 第 2 段上（程式的保護）✅ ／ 第 2 段下（Google Cloud 的上限）程式 ✅、Google 設定留到第 4 段上線前確認 ／ 第 3 段上（後端這一邊）✅ ／ 第 3 段下（前端、前門、記憶體）✅ ／ 第 4 段（開 Lightsail 主機、上線）⏳
+> **狀態**：第 1 段（升級 Next.js）✅ ／ 第 2 段上（程式的保護）✅ ／ 第 2 段下（Google Cloud 的上限）程式 ✅、Google 設定留到第 4 段上線前確認 ／ 第 3 段上（後端這一邊）✅ ／ 第 3 段下（前端、前門、記憶體）✅ ／ 第 4 段上（主機準備好）✅（Google 配額、預算提醒移到第 4 段下步驟 43）／ 第 4 段下（把網站放上去）✅（`http://52.196.225.127` 上線；AI 找景點加了重試；Google 配額、預算提醒都設好） ／ 第 5 段上（買網域、指到主機）✅ `travel-scheduler.dev` ／ 第 5 段下（HTTPS）✅ `https://travel-scheduler.dev` ／ 第 6 段（1）備份 ✅（還原演練待做）／ 第 6 段（2）監控 ✅ ／ 第 6 段（3）程式補強 ✅ ／ 第 6 段（4）示範資料 ✅（剩下的城市每天慢慢搜）／ 第 6 段（5）README：移到第 11 課之後
 > **日期**：2026-11-28 ～
 
 ---
@@ -1832,3 +1832,2723 @@ travel-scheduler/
   - 開發網站 `localhost:3000` 照常 200。
   - 最後用 `down` 關掉，沒有加 `-v`。
 - 前端映像檔 210 MB。
+
+---
+
+## 第 4 段：開 Lightsail 主機、上線
+
+到第 3 段，整個網站在你的 Mac 上用一個指令就開得起來。這一段租一台雲端主機，把同一套東西放上去。
+
+| | 做什麼 |
+|---|---|
+| **上** | 主機準備好：先跑「上線前檢查清單」；建主機、固定 IP、防火牆、SSH 金鑰；主機上更新系統、加 swap、裝 Docker。做完時，主機上還**沒有**我們的網站 |
+| 下 | 把網站放上去：從 GitHub 拿程式、放 `.env`、正式環境專用的後端金鑰（只有主機的 IP 能用）、`up -d --build`、用 `http://IP` 打開、重開機測試、以後怎麼更新 |
+
+## 第 4 段上：主機準備好
+
+> 2026-12-02 決定：你的 AWS 帳號是**免費方案**（剩約 170 天、100 美元額度），Lightsail 只能選雪梨。免費方案到期帳號會自動關閉，作品集要長期放就一定要升級，所以**現在就升級到付費方案**，主機放東京（從台灣連比較快，之後也不用搬家）。
+
+### 開始前查到的、測過的（2026-12-02）
+
+AWS 和 Google 的網頁設定，我看不到你的帳號，**沒辦法先替你做**。下面是讀官方文件查到的：
+
+| 問題 | 官方的說法 |
+|---|---|
+| 2GB 方案多少錢？ | 每月 **12 美元**（有 IPv4）：2 個 vCPU、2GB 記憶體、60GB SSD、每月 3TB 流量 |
+| 有沒有免費？ | 價格頁只寫「可以免費開始用」，**沒寫**是哪些方案、幾個月。建主機時方案旁邊有標「免費」才算；**先當作每月 12 美元來準備** |
+| 把主機「停止」會停止收費嗎？ | **不會**。「執行中」和「已停止」都會收費，要**刪除**才停 |
+| 固定 IP 要錢嗎？ | 接在主機上不另外收費；**沒接在主機上超過 1 小時**，每小時收 0.005 美元 |
+| 沒有固定 IP 會怎樣？ | 主機每次停止再開，公開的 IP 就會換 |
+| 新主機的防火牆開了哪些？ | Ubuntu：22（SSH）、80（HTTP），都是任何 IP 都能連。IPv4、IPv6 **各有一份**防火牆 |
+| SSH 只給自己的 IP 連，網頁版的 SSH 還能用嗎？ | 能：勾「Allow Lightsail browser SSH」 |
+| 自己做的 SSH 金鑰能用嗎？ | 能，建主機時上傳**公鑰**。Lightsail 的文件只寫 `ssh-rsa`，所以用 **RSA** 金鑰 |
+| 有哪些 Ubuntu？ | 「Ubuntu 24 和 22」，還沒有 26.04。用 **24.04 LTS** |
+| 有台北嗎？ | AWS 有台北區域，但 **Lightsail 沒有**。用**東京**：離台灣近，流量額度是完整的 3TB（香港也有 Lightsail，但流量額度只有一半） |
+| 帳號是「免費方案」會怎樣？ | 2025 年 7 月以後開的帳號，要選「免費方案」或「付費方案」，兩種都送 100 美元額度。免費方案滿 **6 個月**或額度用完，帳號就**自動關閉**，資料 90 天後永久刪除，不能延長。常見問題把「多個區域」列為升級後才有的功能 |
+| 升級到付費方案會怎樣？ | 剩下的額度會繼續拿來抵之後的帳單；超過額度的部分開始收費；**不能降回**免費方案 |
+| 付費方案擋得住花費嗎？ | 升級時可以設「每月支出限額」，最低 20 美元：到了上限，AWS 會**暫停**你的專案（2026-12-02 升級畫面上看到的） |
+
+資料來源：[Lightsail 價格](https://aws.amazon.com/lightsail/pricing/)、[Lightsail 常見問題](https://aws.amazon.com/lightsail/faq/)、[方案規格](https://docs.aws.amazon.com/lightsail/latest/userguide/amazon-lightsail-bundles.html)、[固定 IP](https://docs.aws.amazon.com/lightsail/latest/userguide/understanding-static-ip-addresses-in-amazon-lightsail.html)、[防火牆](https://docs.aws.amazon.com/lightsail/latest/userguide/understanding-firewall-and-port-mappings-in-amazon-lightsail.html)、[改防火牆規則](https://docs.aws.amazon.com/lightsail/latest/userguide/amazon-lightsail-editing-firewall-rules.html)、[SSH 金鑰](https://docs.aws.amazon.com/lightsail/latest/userguide/understanding-ssh-in-amazon-lightsail.html)、[匯入金鑰 API](https://docs.aws.amazon.com/cli/v1/reference/lightsail/import-key-pair.html)、[作業系統](https://docs.aws.amazon.com/lightsail/latest/userguide/compare-options-choose-lightsail-instance-image.html)、[區域](https://docs.aws.amazon.com/lightsail/latest/userguide/understanding-regions-and-availability-zones-in-amazon-lightsail.html)、[Docker 裝在 Ubuntu](https://docs.docker.com/engine/install/ubuntu/)、[Docker 安裝後的設定](https://docs.docker.com/engine/install/linux-postinstall/)、[免費方案和付費方案](https://docs.aws.amazon.com/awsaccountbilling/latest/aboutv2/free-tier-plans.html)、[AWS 免費方案常見問題](https://aws.amazon.com/free/faqs/)
+
+我在你的 Mac 上**模擬主機**測過的：
+
+| 測試 | 結果 |
+|---|---|
+| 從 GitHub **重新 clone** 你的專案，用主機的 CPU 架構（x86；你的 Mac 是 arm）建映像檔 | 後端 21 秒、前端 111 秒，都成功：要用到的檔案都有進 git |
+| 用 x86 的映像檔開整個網站 | 7 個容器都對；首頁 200、註冊 201、SSE 心跳收得到、worker 開好 |
+| 在 x86 的 Ubuntu 24.04 照 Docker 官方步驟安裝 | 成功：Docker 29.10.1、Compose v5.8.1；`docker` 群組裝好就有（不用自己建）；`git`、`openssl` 都有 |
+| 只給 1.5GB 記憶體去建前端（2GB 主機扣掉作業系統） | **建得起來**，最高用到約 1.3GB。第一次部署不靠 swap 也夠；以後更新網站時舊網站還開著（再多 330 MB），那時 swap 才是保險 |
+| 做一把 RSA 金鑰、寫 SSH 設定檔 | 設定檔讀得懂（用 `ssh -G` 對過） |
+
+### 1. 學到的觀念
+
+#### 租一台主機：Lightsail 的名詞
+
+| 名詞 | 意思 | 我們選 |
+|---|---|---|
+| 執行個體（instance） | 租來的那台電腦 | 名字 `travel-scheduler` |
+| 區域（Region） | 電腦放在哪個城市的機房 | 東京 |
+| 藍圖（blueprint） | 開機時已經裝好什麼 | 只有作業系統：Ubuntu 24.04 LTS |
+| 方案（plan） | 多大台 | 12 美元、2GB |
+
+LTS ＝ 長期支援版，有好幾年的安全更新。
+
+#### 固定 IP：店面的門牌
+
+沒有固定 IP 的主機，像每次重開就換門牌的店。之後的網域（第 5 段）、Google 金鑰的 IP 限制（第 4 段下），都要寫門牌號碼，門牌一換就全部失效。接上固定 IP，主機怎麼重開都是同一個號碼。
+
+#### 防火牆：兩扇門
+
+| 門 | 埠 | 誰能進 |
+|---|---|---|
+| 大門 | 80（HTTP） | 所有人：網站本來就是要給人看的 |
+| 員工通道 | 22（SSH） | **只有你家的 IP**，而且還要有鑰匙（SSH 金鑰） |
+
+- 這個防火牆是 Lightsail 的，擋在主機**外面**。Docker 開的埠會**繞過** Ubuntu 自己的防火牆（ufw，Docker 官方文件寫的），所以我們**不用 ufw**，只用 Lightsail 這一層。
+- IPv4、IPv6 都要顧到（新版介面把兩者放在同一條規則裡）。22 的 IPv4 改成只有你家；IPv6 的來源直接刪掉：你從 Mac 連，用的是 IPv4。
+- 你家的 IP 可能會換（很多家用網路會）。換了 SSH 就連不上，到 Lightsail 改一下規則就好（常見踩雷有寫）。
+
+#### SSH 金鑰：鎖和鑰匙
+
+```
+~/.ssh/travel-lightsail.pub   ← 公鑰：「鎖」，裝到主機上，別人看到沒關係
+~/.ssh/travel-lightsail       ← 私鑰：「鑰匙」，只放在你的 Mac，不給任何人、不進 git
+```
+
+- 金鑰在你的 Mac 上做，鑰匙從頭到尾只在你的電腦。（Lightsail 也可以幫你做一把再讓你下載，但那樣 AWS 手上也有一份。）
+- **密語（passphrase）**：鑰匙再加一道密碼：就算私鑰檔案被拿走，沒有密語也用不了。Mac 會把它存進「鑰匙圈」，只要打一次。
+- SSH 設定檔 `~/.ssh/config` 幫主機取個小名 `travel`，以後只要打 `ssh travel`。
+
+#### 兩個終端機：先看清楚在哪一台
+
+| 提示字元長這樣 | 你在 |
+|---|---|
+| `你的名字@你的Mac ~ %` | 你的 Mac（zsh） |
+| `ubuntu@ip-172-26-…:~$` | Lightsail 主機（bash） |
+
+最常見的錯，就是指令打錯台（例如在 Mac 上打 `sudo apt …`）。下面每一步都會標 **【Mac】**、**【主機】** 或 **【網頁】**。
+
+#### swap：拿硬碟當備用的記憶體
+
+記憶體不夠時，Linux 把暫時用不到的東西搬到硬碟上的 swap，騰出記憶體。比記憶體慢很多，但程式**不會被系統砍掉**（OOM）。平常用不到，是「更新網站、同時在建前端」時的保險。
+
+#### Docker：從 Docker 官方的來源裝
+
+照 Docker 官方文件：先把 Docker 自己的套件來源加進 Ubuntu，再用 `apt` 裝。這樣裝到的是最新版，以後 `apt upgrade` 也會一起更新。
+
+`docker` 群組：把 `ubuntu` 這個使用者加進去，打 docker 指令就不用每次 `sudo`。官方提醒：這個群組**等於 root 的權限**，所以只加自己。
+
+### 2. 實作步驟
+
+#### 步驟 32：上線前檢查清單【網頁】
+
+你在第 2 段下要我上線前再提醒一次，就是現在。
+
+**Google**（照第 2 段下的步驟 15～17）：
+
+- [ ] **配額**：Places API (New) 的 Text Search 161、Autocomplete 322、Place Details 161、Place Photo 32；Routes API 322；Maps JavaScript API 322（都是「每天」那一行）
+- [ ] **預算提醒**：US$5，50%／90%／100% 寄信
+- [ ] **金鑰**：兩把各是哪一把；API 限制都對；用不到的刪掉
+
+**後端那把先不要加 IP 限制**。原本的計畫是加上主機的 IP，但你 Mac 上開發也是用這一把，加了 IP 限制，開發就不能用了。第 4 段下會**另外開一把正式環境專用的**，只有主機的 IP 能用。
+
+**AWS**（主機是按月收錢的，也要有提醒）：
+
+- [ ] **升級到付費方案**：帳單和成本管理 → 左邊「免費方案」→「升級方案」（Upgrade plan）→ 看完說明 →「升級帳戶」（Upgrade account）。升級之後，剩下的額度還在，但**不能再降回**免費方案。
+  - 升級時第 1 步會問「**每月支出限額**」：選 **$20.00（建議）**→「設定支出限額」。這是**真的會停**的上限（到了會暫停你的 AWS 專案），跟只會寄信的預算提醒不一樣。主機每月 12 美元，20 美元有餘裕。
+  - 第 2 步「自訂支出增加時會發生的情況」：
+    - **警示**：到上限的 50%、75%、90%（10、15、18 美元）會自動寄信。簡訊只支援美國的電話號碼，不用開。
+    - **成本控制**：只勾「**停止新資源啟動**」（快到上限時不能再開新東西，已經在跑的主機不受影響）。「暫停閒置資源」「暫停主要成本來源」**不要勾**：流量小的作品集主機可能被當成閒置，或被當成最貴的那個而被暫停，網站就停了。
+    - 按「儲存成本控制」。
+  - 這樣 AWS 就有兩層：10／15／18 美元寄信 → 20 美元真的停。
+- [ ] **帳號有開 MFA**（兩步驟驗證）：右上角帳號名稱 →「Security credentials」，看「Multi-factor authentication (MFA)」有沒有裝置。沒有的話照畫面加一個（手機的驗證器 App）。
+- [ ] ~~AWS 預算提醒（Budgets）~~：**不用另外建了**。上面的支出限額已經會在 10／15／18 美元寄信。
+
+（AWS 主控台如果是中文介面，按鈕的位置一樣，名字是翻譯過的。）
+
+#### 步驟 33：做 SSH 金鑰【Mac】
+
+```bash
+ssh-keygen -t rsa -b 4096 -f ~/.ssh/travel-lightsail -C travel-lightsail
+```
+
+- `Enter passphrase`：打一個你記得住的密語，再打一次確認。打字時畫面**不會動**，是正常的。
+- 會做出兩個檔案：`~/.ssh/travel-lightsail`（私鑰）、`~/.ssh/travel-lightsail.pub`（公鑰）。
+
+把**公鑰**複製一份到桌面，等一下上傳比較好找（公鑰別人看到沒關係）：
+
+```bash
+cp ~/.ssh/travel-lightsail.pub ~/Desktop/
+```
+
+#### 步驟 34：建主機【網頁】
+
+打開 https://lightsail.aws.amazon.com →「Create instance」：
+
+1. **Instance location**：按「Change AWS Region and Availability Zone」→ 選 **Tokyo**（`ap-northeast-1`），Zone 用預設的。
+2. **Platform**：**Linux/Unix**。
+3. **Blueprint**：**Operating System (OS) only** → **Ubuntu 24.04 LTS**。
+4. **SSH key pair**：「Change SSH key pair」→「Upload New」→ 選桌面的 **`travel-lightsail.pub`** → 名字填 `travel-lightsail`。
+5. **Networking type**：**Dual-stack**（預設的那個）。不要選 IPv6-only：固定 IP 只能接在 dual-stack 的主機上。
+6. **Size**：**$12 USD**（2 GB Memory、2 vCPUs、60 GB SSD）。旁邊有沒有寫免費，記下來告訴我。
+7. **Identify your instance**：名字改成 `travel-scheduler`。
+8. 其他的（自動快照、標籤）先不用動 →「**Create instance**」。
+
+等 1～2 分鐘，狀態變成 **Running**。從這時候開始算錢（先從那 100 美元的額度扣；過幾天可以到「帳單和成本管理」看 Lightsail 的費用有沒有被額度抵掉）。
+
+⚠️ 第 1 點如果**還是選不到東京**（只能選雪梨，或建的時候說額度不夠），先停下來跟我說，不要先建在雪梨。
+
+上傳完，桌面那份公鑰可以刪了：
+
+```bash
+rm ~/Desktop/travel-lightsail.pub
+```
+
+#### 步驟 35：固定 IP【網頁】
+
+點進主機 `travel-scheduler` →「**Networking**」分頁 →「Public IPv4 address」那一格右上角的「**Attach static IP**」：
+
+1. 選「建立新的固定 IP」，名字填 `travel-scheduler-ip`。
+2. 按建立／接上（Create／Attach）。
+
+（另一條路：Lightsail 首頁最上面的「Networking」分頁 →「Create static IP」→ 區域選 Tokyo、Attach to 選 `travel-scheduler`。結果一樣。）
+
+接上之後，「Public IPv4 address」那一格會**換成新的號碼**，旁邊標著固定 IP。記下**這個新的** IP（長得像 `13.xx.xx.xx`），後面會一直用到。接上之前顯示的那個是會變的，不要記那個。
+
+⚠️ 固定 IP 一定要接在主機上。沒接著放超過 1 小時，就會開始收錢。
+
+#### 步驟 36：防火牆【Mac】＋【網頁】
+
+先查你家現在的 IP【Mac】：
+
+```bash
+curl -4 https://checkip.amazonaws.com
+```
+
+再到主機 `travel-scheduler` →「**Networking**」分頁【網頁】→ **SSH**（TCP 22）那一行 → 編輯，會跳出「**Edit rule**」視窗。
+
+新版介面把 IPv4、IPv6 放在**同一條規則**裡，「Source IP addresses」下面每一列是一個來源：
+
+| 視窗裡的位置 | 原本 | 改成 |
+|---|---|---|
+| 第一列（Preset：Anywhere IPv4） | `0.0.0.0/0`：全世界 | 右邊「IP address or CIDR range」刪掉 `0.0.0.0/0`，填剛剛查到的 IP（只填數字，例如 `203.0.113.25`，不用加 `/32`）。左邊 Preset 會變成自訂；沒變的話，從下拉選單選自訂那一項 |
+| 第二列（Preset：Anywhere IPv6） | `::/0`：全世界 | 按這一列的「**Remove**」刪掉（你從 Mac 連用的是 IPv4） |
+| Lightsail browser SSH client | 兩格都勾著，灰色不能改 | 勾「**Enable IPv4**」；「Enable IPv6」不用勾 |
+
+最後按「**Update rule**」。
+
+- 為什麼兩格原本是灰色？來源是「Anywhere」時本來就誰都能連，網頁版 SSH 當然也連得到，所以不用你選。改成只有你家的 IP 以後才能勾。
+- 為什麼勾 IPv4？視窗裡寫著：dual-stack 主機要開 IPv4，網頁版 SSH 才能用；IPv6 是給 IPv6-only 主機的。我們在步驟 34 選的是 dual-stack。
+- 做完回到 Networking 分頁核對：SSH 那一行的來源只剩你的 IP（加上 Lightsail browser SSH）；**HTTP**（TCP 80）不要動，維持所有人都能連。
+
+HTTPS（443）第 5 段再開。
+
+#### 步驟 37：SSH 設定檔、第一次連進去【Mac】
+
+建一個設定檔，用 VS Code 打開：
+
+```bash
+touch ~/.ssh/config
+chmod 600 ~/.ssh/config
+open -a "Visual Studio Code" ~/.ssh/config
+```
+
+貼上這幾行（`HostName` 換成步驟 35 的固定 IP），存檔：
+
+```
+Host travel
+    HostName 你的固定IP
+    User ubuntu
+    IdentityFile ~/.ssh/travel-lightsail
+    IdentitiesOnly yes
+    AddKeysToAgent yes
+    UseKeychain yes
+```
+
+| 這一行 | 意思 |
+|---|---|
+| `Host travel` | 小名 |
+| `User ubuntu` | Lightsail 上 Ubuntu 預設的使用者 |
+| `IdentityFile` | 用哪一把鑰匙 |
+| `IdentitiesOnly yes` | 只用這一把，不要把你其他的鑰匙（例如 GitHub 用的 `id_rsa`）一把一把拿去試 |
+| `AddKeysToAgent`、`UseKeychain` | 密語存進 Mac 的鑰匙圈，之後不用再打 |
+
+連進去：
+
+```bash
+ssh travel
+```
+
+- 第一次會問 `Are you sure you want to continue connecting (yes/no/[fingerprint])?` → 打 `yes`。這是把主機的「身分證」記到 `~/.ssh/known_hosts`，以後如果有人冒充這台主機，SSH 會警告你。
+- 問密語 → 打步驟 33 的密語。
+- 提示字元變成 `ubuntu@ip-172-26-…:~$`，就是進來了。
+
+要離開主機、回到 Mac：打 `exit`。
+
+#### 步驟 38：更新系統【主機】
+
+```bash
+sudo apt update
+sudo apt upgrade -y
+```
+
+- 跑到一半如果跳出**紫色的畫面**（問要重開哪些服務），直接按 Enter。
+- 第一次更新通常會更新到核心，重開一次：
+
+```bash
+sudo reboot
+```
+
+連線會斷掉。等 1 分鐘，【Mac】再 `ssh travel`。
+
+#### 步驟 39：加 swap【主機】
+
+```bash
+sudo fallocate -l 2G /swapfile
+sudo chmod 600 /swapfile
+sudo mkswap /swapfile
+sudo swapon /swapfile
+echo '/swapfile none swap sw 0 0' | sudo tee -a /etc/fstab
+```
+
+| 指令 | 做什麼 |
+|---|---|
+| `fallocate -l 2G /swapfile` | 在硬碟上切一個 2GB 的檔案 |
+| `chmod 600` | 只有 root 能讀寫（swap 裡可能有記憶體裡的東西，例如密碼） |
+| `mkswap`、`swapon` | 把它變成 swap、開始用 |
+| `tee -a /etc/fstab` | 寫進開機設定，重開機也會自動用 |
+
+⚠️ 最後一行**只跑一次**：跑兩次，開機設定裡就會有兩行一樣的。
+
+檢查：
+
+```bash
+free -h
+```
+
+`Swap:` 那一行的 total 是 `2.0Gi` 就對了。
+
+#### 步驟 40：裝 Docker【主機】
+
+照 [Docker 官方文件](https://docs.docker.com/engine/install/ubuntu/)。先一行一行貼：
+
+```bash
+sudo apt install -y ca-certificates curl
+sudo install -m 0755 -d /etc/apt/keyrings
+sudo curl -fsSL https://download.docker.com/linux/ubuntu/gpg -o /etc/apt/keyrings/docker.asc
+sudo chmod a+r /etc/apt/keyrings/docker.asc
+```
+
+下面這段**整段一起貼**（從 `sudo tee` 到最後的 `EOF`）：
+
+```bash
+sudo tee /etc/apt/sources.list.d/docker.sources <<EOF
+Types: deb
+URIs: https://download.docker.com/linux/ubuntu
+Suites: $(. /etc/os-release && echo "${UBUNTU_CODENAME:-$VERSION_CODENAME}")
+Components: stable
+Architectures: $(dpkg --print-architecture)
+Signed-By: /etc/apt/keyrings/docker.asc
+EOF
+```
+
+它會把寫進去的內容印出來：`Suites:` 是 `noble`（24.04 的代號）、`Architectures:` 是 `amd64`，就對了。
+
+```bash
+sudo apt update
+sudo apt install -y docker-ce docker-ce-cli containerd.io docker-buildx-plugin docker-compose-plugin
+```
+
+把 `ubuntu` 加進 `docker` 群組。要**登出再登入**才會生效：
+
+```bash
+sudo usermod -aG docker $USER
+exit
+```
+
+【Mac】再 `ssh travel` 進來，然後【主機】：
+
+```bash
+docker run --rm hello-world
+```
+
+印出 `Hello from Docker!` 就是裝好了。Ubuntu 上的 Docker 裝好就會開機自動啟動，不用另外設定。
+
+#### 步驟 41：回報給我【主機】
+
+```bash
+lsb_release -ds
+uname -m
+free -h
+swapon --show
+docker --version
+docker compose version
+systemctl is-enabled docker
+groups
+```
+
+把整段結果貼給我，再加上：
+
+1. **固定 IP**：第 4 段下我要從外面測。IP 本來就是公開的，貼給我沒關係。
+2. **步驟 32** 每一項的結果：Google 配額「每天」那一行的名字和數字、預算、金鑰幾把；AWS 的 MFA、升級和支出限額。
+3. 建主機時，方案旁邊**有沒有寫免費**。
+
+預期會看到：`Ubuntu 24.04.x LTS`、`x86_64`、Swap `2.0Gi`、`Docker version 29.x`、`Docker Compose version v5.x`、`enabled`，`groups` 裡有 `docker`。
+
+### 3. 這一段結束後
+
+```
+你的 Mac
+└── ~/.ssh/
+    ├── travel-lightsail       ← 新增：私鑰（只在這裡）
+    ├── travel-lightsail.pub   ← 新增：公鑰
+    ├── config                 ← 新增：小名 travel
+    └── known_hosts            ← 多一行：主機的身分證
+
+Lightsail 主機（東京，Ubuntu 24.04，2GB）
+├── 固定 IP、防火牆：80 所有人；22 只有你家
+├── /swapfile                  ← 2GB swap
+└── Docker、Docker Compose
+
+travel-scheduler 專案：這一段沒有改
+```
+
+### 4. 跟原專案對照
+
+| 項目 | 原專案 | 我們 |
+|---|---|---|
+| 主機 | EC2，資料庫另外租 RDS | 一台 Lightsail，資料庫也在 Docker 裡 |
+| 映像檔在哪裡建 | GitHub Actions（x86）建好、推到 GHCR，主機只負責下載 | 主機上直接建（所以要 2GB ＋ swap） |
+| 怎麼連主機 | GitHub Actions 用 SSH 自動連（私鑰存在 GitHub Secrets） | 你自己用 SSH 連，私鑰只在你的 Mac |
+
+### 5. 常見踩雷
+
+| 症狀 | 原因 | 解法 |
+|---|---|---|
+| `ssh travel` 停很久，最後 `Operation timed out` | 你家的 IP 換了，防火牆不認得；或 `HostName` 打錯 | 再跑一次 `curl -4 https://checkip.amazonaws.com`，到 Lightsail 改 SSH 那一行。急的話，用 Lightsail 網頁上的「Connect using SSH」 |
+| `Permission denied (publickey)` | `User` 打錯、`IdentityFile` 路徑錯，或上傳的不是 `travel-lightsail.pub` | 對照步驟 37；`ssh -v travel` 看它拿哪一把鑰匙 |
+| 上傳公鑰時說格式不對 | 選到私鑰（沒有 `.pub` 的那個） | 選 `travel-lightsail.pub` |
+| `WARNING: REMOTE HOST IDENTIFICATION HAS CHANGED!` | 同一個 IP 換了一台主機（例如你刪掉重建） | **確定是你自己重建的**，才跑 `ssh-keygen -R 你的固定IP`，再連一次 |
+| `zsh: command not found: apt` | 在 Mac 上打了主機的指令 | 看提示字元，先 `ssh travel` |
+| `permission denied while trying to connect to the docker API` | 加進 `docker` 群組之後，沒有重新登入 | `exit`，再 `ssh travel` |
+| `grep swapfile /etc/fstab` 出現兩行 | 步驟 39 最後一行跑了兩次 | 跟我說，一起改 |
+| 帳單比預期多 | 有沒接主機的固定 IP，或多開了主機 | 到 Lightsail 首頁檢查。不用的主機要**刪除**（停止還是會收錢） |
+| 建主機時只能選雪梨（或某一個區域） | 帳號還在免費方案；或是新帳號在那個區域的額度是 0 | 確認步驟 32 已經升級；升級了還是不行，跟我說（可以開 AWS 支援案件，「Account and billing」這一類不用錢） |
+
+### 📌 這一段的 3 個重點
+
+1. **防火牆**：80 給所有人；22 只給你家的 IP，而且還要有私鑰。Docker 會繞過 ufw，所以只靠 Lightsail 的防火牆。
+2. **私鑰只在你的 Mac**；打指令前先看提示字元，確定在哪一台。
+3. **主機停止還是會收錢，固定 IP 沒接也會收錢**：不用就「刪除」；升級時設好每月支出限額（20 美元，到了會暫停）。
+
+### 6. 小測驗
+
+（提示：每題都可以用「如果不這樣做，會發生什麼壞事？」來想。）
+
+1. 為什麼要固定 IP？不設會怎樣？
+2. 公鑰和私鑰，哪一個放到主機上？哪一個不能離開你的 Mac？
+3. 為什麼主機上不開 ufw，只用 Lightsail 的防火牆？
+4. 為什麼不直接在現在的後端金鑰加上主機 IP 的限制，而是另外開一把？
+
+<details>
+<summary>點開看解答</summary>
+
+1. 沒有固定 IP，主機停止再開 IP 就會換：網域（第 5 段）指到舊的 IP、Google 金鑰的 IP 限制也對不上，網站就打不開、找不到景點。
+2. 公鑰（`.pub`，鎖）放主機上；私鑰（鑰匙）只在你的 Mac。誰拿到私鑰（加上密語），誰就能進你的主機。
+3. Docker 開的埠會繞過 ufw（Docker 官方文件寫的），開了 ufw 也擋不住 Docker 的 80 埠，反而會讓人以為有擋。Lightsail 的防火牆在主機外面，Docker 繞不過去。
+4. 你 Mac 上開發也是用這一把。加了「只有主機 IP 能用」，你在家開發時打 Google 就會被拒絕。分開兩把：正式環境那把鎖住主機 IP，外洩了別人也用不了；開發那把留在你的 Mac。（正式環境那把在第 4 段下才做：步驟 43 ③ 在 Google Cloud 建金鑰、鎖 IP；步驟 44 放進主機的 `backend/.env.prod`。）
+
+</details>
+
+#### 你的實作紀錄（2026-12-03）
+
+- 步驟 36 防火牆：Lightsail 的介面改版了（IPv4、IPv6 放在同一個「Edit rule」視窗），講義已經照新介面改寫。
+- 步驟 41 主機檢查，8 項都跟預期一樣：Ubuntu 24.04.5 LTS、x86_64、記憶體 1.9Gi、Swap 2.0Gi（`/swapfile`）、Docker 29.10.1、Compose v5.8.1、`enabled`、`groups` 有 `docker`。
+- `/etc/fstab` 只有一行 `/swapfile none swap sw 0 0`：重開機也會自動用 swap。
+- 固定 IP：`52.196.225.127`。
+- AWS：帳號已升級到付費方案，每月支出限額 20 美元。MFA 沒有回報。
+- Google：金鑰兩把。**配額、預算提醒還不確定**，移到第 4 段下步驟 43，**開站之前一定要做完**。
+
+---
+
+## 第 4 段下：把網站放上去
+
+主機準備好了，這一段把網站放上去：從 GitHub 拿程式、把祕密（`.env`）傳過去、開站，最後用 `http://52.196.225.127` 打開。
+
+### 開始前查到的、測過的（2026-12-03）
+
+| 問題 | 結果 |
+|---|---|
+| 主機怎麼拿到程式？ | 你的 GitHub 專案是**公開的**，主機直接 `git clone`，不用帳號密碼。Mac 上的程式都已經 push 了（`main` 跟 GitHub 上一樣） |
+| 專案是公開的，會不會有金鑰外洩？ | 查過 git 的**全部歷史**：沒有任何 `.env` 檔被 commit 過，也找不到 Google 金鑰（`AIza` 開頭）的字串 |
+| `.env` 會不會被打包進映像檔？ | 不會：`backend/.dockerignore` 排除了 `.env`、`.env.*`，`frontend/.dockerignore` 排除了 `.env*` |
+| 程式裡有沒有寫死 `localhost`？ | 沒有。前端把 `/api` 轉給 `http://backend:8000`（Compose 裡後端的名字）；登入的 cookie 只看 `COOKIE_SECURE` |
+| 後端金鑰能不能設成只有主機能用？ | 能。Google 的文件寫：伺服器呼叫的 API（Places、Routes）用「IP 位址」限制，填的 IP 要跟 **Google 看到的來源 IP** 一樣 |
+| 主機連 Google 時，Google 看到的是哪個 IP？ | 應該是固定 IP。步驟 42（主機上）、步驟 45（後端容器裡）各查一次 |
+| 瀏覽器地圖的金鑰能填 IP 嗎？ | Google 文件的例子都是網域，**沒寫**能不能填 IP。先試試看；不行的話地圖會顯示「Oops」，其他功能不受影響，第 5 段有了網域就解決 |
+| 哪些功能**不用登入**也會用到 Google 的額度？ | 交通時間（`/api/legs/estimate`，每查一次就打一次 Routes）、景點照片（`/api/destinations/{id}/photo`，每次都打 Place Photo）。兩個都**沒有快取、沒有次數上限**（分享頁沒登入也要看得到照片，所以本來就是公開的） |
+
+資料來源：[Google Maps Platform 金鑰安全指南](https://developers.google.com/maps/api-security-best-practices)、[Places API (New) 設定金鑰](https://developers.google.com/maps/documentation/places/web-service/get-api-key)、[幫 API 金鑰加限制](https://docs.cloud.google.com/api-keys/docs/add-restrictions-api-keys)
+
+### 1. 學到的觀念
+
+#### 程式和祕密，分開送到主機
+
+| | 是什麼 | 怎麼到主機上 |
+|---|---|---|
+| 程式 | `backend/`、`frontend/`、`nginx/`、`docker-compose.prod.yml`… | GitHub → `git clone`（以後用 `git pull`） |
+| 祕密 | 最外層 `.env`、`backend/.env.prod`（資料庫密碼、金鑰） | **不進 git**。用 `scp` 從你的 Mac 直接傳到主機 |
+
+像開分店：菜單（程式）公開貼在網路上，誰都能看；保險箱密碼（祕密）由老闆親手交給店長。
+
+`scp` 就是「用 SSH 傳檔案」，一樣看得懂 `~/.ssh/config` 裡的小名 `travel`，用的是同一把鑰匙。
+
+#### 後端兩把金鑰：開發用一把、正式環境用一把
+
+| 金鑰 | 放在哪裡 | 應用程式限制 |
+|---|---|---|
+| 開發用（原本那把） | Mac 的 `backend/.env`、`backend/.env.prod` | 無（你家的 IP 會換，沒辦法鎖） |
+| **正式環境用（新的）** | **主機上**的 `backend/.env.prod` | 只有 `52.196.225.127` 能用 |
+
+正式環境那把就算外洩了（例如被印在記錄裡讓人看到），別人拿到自己的電腦上用，Google 也會拒絕。
+
+#### 開站之前，先裝好 Google 的保險絲
+
+第 2 段下的三道防線裡，第 1 道（程式：要登入、每天有上限）只管 **AI 搜尋**。上面查到，**交通時間、照片不用登入，也沒有次數上限**。網站一開，任何人都能一直呼叫這兩個網址，包括到處掃 IP 的機器人。每呼叫一次，就用掉一次 Google 的額度。
+
+真的能封頂的只有 **Google 每天的配額**：到了就停，最壞的情況是當天照片、交通時間出不來，**不會收錢**。所以步驟 43 把配額跟新金鑰一起做，**做完才開站**（步驟 45）。
+
+（程式這邊也可以補：交通時間、照片加快取或次數上限。網站先上線，第 6 段收尾時再看要不要做。）
+
+#### 重開機自己回來：兩個開關
+
+| 開關 | 在哪裡 | 作用 |
+|---|---|---|
+| Docker 開機自動啟動 | 第 4 段上：`systemctl is-enabled docker` 是 `enabled` | 主機重開機後，Docker 自己啟動 |
+| `restart: unless-stopped` | `docker-compose.prod.yml` 裡每個一直開著的服務 | Docker 一啟動，就把容器開回來；容器當掉也會自己重開 |
+
+兩個少一個，重開機之後網站就不會回來。`migrate` 沒有寫 `restart`：它跑完就結束，不用重開。
+
+#### `http://IP` 還沒有加密
+
+現在是 `http`，帳號密碼在網路上是**明碼**傳送的（例如在咖啡店的 Wi-Fi 上，有機會被別人看到）。第 5 段加了 HTTPS 才會加密。在那之前：
+
+- 測試用的帳號，**不要用你在別的地方用過的密碼**。
+- 網址先不要給別人，第 5 段之後再放進履歷。
+
+### 2. 實作步驟
+
+#### 步驟 42：從 GitHub 拿程式【主機】
+
+```bash
+cd ~
+git clone https://github.com/Boris-lai/travel-scheduler.git
+cd travel-scheduler
+git log --oneline -1
+```
+
+最後一行跟你 Mac 上 `git log --oneline -1` 印出來的一樣，就對了。
+
+再查主機連出去時，別人看到的 IP：
+
+```bash
+curl -4 https://checkip.amazonaws.com
+```
+
+印出 `52.196.225.127` 就對了。Google 看到的就是這個 IP，下一步的新金鑰就鎖這個 IP。
+
+#### 步驟 43：上線前檢查＋新的後端金鑰【網頁】
+
+打開 https://console.cloud.google.com ，上方確認是 **`travel-scheduler`** 專案。
+
+**① 每天的配額（一定要做完，才能進步驟 45）**
+
+照第 2 段下的步驟 15：左上選單 →「**Google Maps Platform**」→「**配額**」，一次選一個 API，找「**每天**」（per day）那一行：
+
+| API | 哪一行 | 數字 |
+|---|---|---|
+| Places API (New) | `SearchTextRequest per day`（2026-12-03 看到的名字；原本是 75,000） | 161 |
+| Places API (New) | Autocomplete（應該是 `AutocompletePlacesRequest per day`） | 322 |
+| Places API (New) | Place Details（應該是 `GetPlaceRequest per day`） | 161 |
+| Places API (New) | Place Photo（應該是 `GetPhotoMediaRequest per day`） | 32 |
+| Routes API | Compute Routes | 322 |
+| Maps JavaScript API | 地圖載入（Map loads） | 322 |
+
+這一頁怎麼看：每一行是「名字｜配額｜**上限**｜用了幾 %｜目前用量」。第三欄的數字（例如 75,000）就是現在每天的上限，這是 Google 給的預設值，比免費額度高很多，所以要改小。一個 API 有 30 行左右，大部分我們用不到：在瀏覽器按 ⌘F 搜尋 `per day`，只看「每天」的那幾行；`per minute`、`per minute per user` 都不用動。
+
+- 已經是表上的數字：不用改。不是的話：那一行最右邊的 **⋮** →「**編輯配額**」（或勾左邊的方框，再按上方的「編輯」）→ 填數字 →「提交要求」。
+- **截圖，或把名字和數字記下來**，回報給我。
+- 找不到「每天」那一行：先停在這裡，跟我說。
+
+**② 預算提醒**：要有一個 US$5、50%／90%／100% 寄信的預算。
+
+- 預算在 **Google Cloud 的「帳單」**（Cloud Billing）裡，**不是**「Google 地圖平台」左邊的「帳單」：那一頁是地圖的定價方案（Starter／Essentials／Pro／即付即用），沒有預算。
+- 最快的找法：最上面的搜尋列打「**預算**」。2026-12-03 的介面叫「**帳單 → 費用控管 → 預算和上限**」（以前叫「預算與快訊」）。
+- 地圖平台的方案維持「**即付即用**」（已選取），不要按 Starter 那些的「選取」：那些是每個月固定付錢的訂閱。
+
+頁面中間只有一張「設定預算……」的卡片和「**新建**」按鈕，就代表**一個預算都沒有**，要建一個。先看左上「帳單帳戶」是不是你專案用的那個，再按「新建」：
+
+| 畫面 | 填 |
+|---|---|
+| 範圍 | 名稱：`travel-scheduler-5usd`；時間範圍：**每月**；專案、服務：**全部**（預設） |
+| 金額 | 預算類型：**指定金額**；目標金額：**5**（US$） |
+| 動作（門檻規則） | **50%、90%、100%**，觸發條件選「**實際**」；勾「以電子郵件通知帳單管理員和使用者」 |
+
+最後按「**完成**」。畫面跟上表不完全一樣的話，照意思填。如果看到會「自動停用」或「停止服務」的選項，**先不要開**，截圖問我。
+
+**③ 正式環境專用的後端金鑰**：左上選單 →「**API 和服務**」→「**憑證**」→「**建立憑證**」→「**API 金鑰**」：
+
+| 欄位 | 填 |
+|---|---|
+| 名稱 | `travel-prod-backend` |
+| 應用程式限制 | **IP 位址** → 新增 `52.196.225.127` |
+| API 限制 | **限制金鑰** → 只勾 **Places API (New)**、**Routes API** |
+
+- 如果建立的畫面上沒辦法設限制：先建好，再到清單上按這把金鑰的名字進去設定 →「儲存」。
+- 建好後畫面會顯示金鑰：先複製起來，步驟 44 要貼到主機上。除了主機上的 `backend/.env.prod`，**不要**貼到終端機、聊天或任何檔案裡。
+
+**④ 瀏覽器地圖那把**：在清單上按它的名字進去 →「網站」限制**新增**一行 `http://52.196.225.127/*` → 儲存。原本的 `http://localhost:3000/*` 留著，開發還要用。
+
+Google 說，金鑰的設定改了以後**最多要 5 分鐘**才生效。
+
+#### 步驟 44：把祕密放到主機上【Mac】＋【主機】
+
+【Mac】（開一個新的終端機分頁，在 Mac 上跑；一行一行貼）：
+
+```bash
+cd ~/Desktop/travel-scheduler
+scp .env travel:travel-scheduler/.env
+scp backend/.env.prod travel:travel-scheduler/backend/.env.prod
+```
+
+- 每一行都會印出檔名和 `100%`。
+- `travel:travel-scheduler/.env`：冒號前面是主機的小名，後面是主機上的路徑（從 `ubuntu` 的家目錄算起）。
+
+【主機】：
+
+```bash
+cd ~/travel-scheduler
+chmod 600 .env backend/.env.prod
+nano backend/.env.prod
+```
+
+`chmod 600`：只有 `ubuntu` 自己能讀寫這兩個檔案。
+
+`nano` 是主機上的文字編輯器，把 `MAPS_API_KEY` 換成新的那把：
+
+1. 用方向鍵移到 `MAPS_API_KEY=` 那一行。
+2. `Ctrl + K`：刪掉整行。
+3. 打 `MAPS_API_KEY=`，然後 ⌘V 貼上步驟 43 ③ 的新金鑰（`=` 的前後都不要有空白）。
+4. `Ctrl + O` → Enter：存檔。`Ctrl + X`：離開。
+
+檢查（只會印出名字，不會印出金鑰）：
+
+```bash
+cut -d= -f1 .env backend/.env.prod
+grep -E "SQL_ECHO|COOKIE_SECURE" backend/.env.prod
+ls -l .env backend/.env.prod
+grep MAPS_API_KEY backend/.env.prod | tail -c 5
+```
+
+| 指令 | 應該看到 |
+|---|---|
+| `cut` | `POSTGRES_PASSWORD`、`NEXT_PUBLIC_GOOGLE_MAPS_API_KEY`、`GEMINI_API_KEY`、`MAPS_API_KEY`、`SQL_ECHO`、`COOKIE_SECURE`（有註解行的話也會印出來，沒關係） |
+| `grep` | `SQL_ECHO=false`、`COOKIE_SECURE=false` |
+| `ls -l` | 兩個都是 `-rw-------` |
+| `tail -c 5` | 金鑰的**最後 4 個字**：要跟 Google 憑證清單上 `travel-prod-backend` 那把的最後 4 個字一樣（不一樣就是還沒換到新的） |
+
+資料庫密碼用的是 Mac 彩排時那一個：資料庫沒有開任何埠到外面，外面連不到，用同一個沒關係。
+
+#### 步驟 45：開站【主機】
+
+先確認步驟 43 ① 的配額做完了，再跑：
+
+```bash
+docker compose -f docker-compose.prod.yml up -d --build
+```
+
+第一次要下載基礎映像檔、建映像檔，大約 3～10 分鐘（前端最久）。跑完之後：
+
+```bash
+docker compose -f docker-compose.prod.yml ps -a
+```
+
+| 容器 | 應該是 |
+|---|---|
+| db、redis | `Up …(healthy)` |
+| migrate | `Exited (0)` |
+| backend、worker、frontend、nginx | `Up` |
+
+再從**後端容器裡**查連出去的 IP（整行一起貼）：
+
+```bash
+docker compose -f docker-compose.prod.yml exec backend python -c "import urllib.request; print(urllib.request.urlopen('https://checkip.amazonaws.com').read().decode())"
+```
+
+印出 `52.196.225.127`，就代表 Google 看到的 IP 跟新金鑰的限制對得上。
+
+#### 步驟 46：從外面打開【Mac】＋【瀏覽器】
+
+【Mac】：
+
+```bash
+curl -I http://52.196.225.127
+```
+
+第一行是 `HTTP/1.1 200 OK`，還有一行 `Server: nginx`（沒有版本號）。
+
+瀏覽器打開 `http://52.196.225.127`，照順序試。主機上的資料庫是**全新的**：Mac 上的帳號、景點、行程都不在這裡（第 6 段再放示範資料）。
+
+| | 做什麼 | 應該看到 |
+|---|---|---|
+| ① | 打開首頁 | 打得開，樣式正常 |
+| ② | 註冊一個新帳號（密碼**不要**用你在別的地方用過的） | 註冊完是已經登入的狀態 |
+| ③ | 重新整理 | 還是登入的狀態 |
+| ④ | AI 搜尋一個城市 | 進度一步一步出來，最後有景點和照片 |
+| ⑤ | 建一個行程，進編輯頁，放兩個景點到同一天 | 地圖出得來（看到「Oops」請看下面）；兩個景點之間有交通時間 |
+| ⑥ | 把行程分享出去，用**無痕視窗**打開分享頁 | 沒登入也看得到 |
+
+地圖出現「Oops! Something went wrong」：等 5 分鐘再重新整理。還是一樣，可能是 Google 不接受 IP 當網站限制，記下來就好，第 5 段有了網域再處理。
+
+#### 步驟 46 之後：AI 找景點失敗了（2026-12-03 遇到）
+
+畫面寫「AI 找景點失敗了，請重新整理頁面後再搜一次」。查了 worker 的記錄：
+
+| 第幾次 | 搜什麼 | 卡在哪一步 | 原因 |
+|---|---|---|---|
+| 1、2 | 台中 | ① 找文章 | 搜尋引擎一筆結果都沒回（`DDGSException`） |
+| 3 | 東京 | ③ Gemini 讀文章 | 兩個模型都回 503：Google 那邊太忙 |
+
+- 記錄裡最顯眼的 `DNSError … tz.wikipedia.org` 是**煙霧彈**。ddgs 會一次問很多個搜尋引擎，其中 Wikipedia 被 `tw-tz` 拼成一個不存在的網址，錯誤訊息剛好顯示它。真正的問題是「所有引擎加起來 0 筆」。
+- **不是部署設定錯**：新金鑰、IP 都沒問題；Gemini 過一陣子再測就正常了。
+- 在主機上連續測：只試一次的話，**大約一半**會失敗；Mac 上也會失敗，只是比較少。免費的搜尋套件是「假裝成瀏覽器」去問搜尋引擎，雲端主機的 IP 比較容易被當成機器人。
+- 加上「失敗就等 2 秒再試，最多 5 次」之後，主機上 6 個城市**全部**成功（最多試到第 4 次，最久 15 秒）。
+- 還有一件事：**失敗也算一次**（程式先扣次數，才派 AI）。你今天的 3 次都用掉了，全站也用掉 3 次。
+
+**觀念：重試（retry）**
+
+外面的服務（搜尋引擎、Gemini）偶爾失敗是常態。正式環境的程式要先想到它會失敗：失敗了就「等一下再試」，試了幾次還是不行，才告訴使用者。
+
+像打電話訂位：忙線就等幾秒再撥；撥了 5 次都不通，才跟客人說「餐廳電話打不通」。
+
+**為什麼 5 次都失敗要丟錯誤（raise），不能回傳空的 `[]`？**
+
+`worker/tasks.py` 裡，新增的景點少於 3 個，就會貼一張「挖光了」的便利貼，1 天內不再找這個地點。搜尋只是暫時失敗，卻回傳 `[]`，就會被當成「這個城市沒有景點了」，冷卻 1 天。丟錯誤的話，這張單會被標成失敗、不會貼便利貼，使用者等一下就能再試。
+
+**① 改 `backend/services/blog_search.py`【Mac】**
+
+最上面：
+
+```python
+import re
+
+from ddgs import DDGS
+```
+
+改成：
+
+```python
+import re
+import time
+
+from ddgs import DDGS
+from ddgs.exceptions import DDGSException
+```
+
+`TRAVEL_KEYWORDS = [...]` 那一行下面，加：
+
+```python
+SEARCH_TRIES = 5  # 搜尋引擎時有時無（主機上大約一半會失敗），最多試幾次
+
+
+def search_web(query: str) -> list[dict]:
+    """問搜尋引擎。沒有結果就等 2 秒再問，最多 SEARCH_TRIES 次"""
+    for attempt in range(1, SEARCH_TRIES + 1):
+        try:
+            with DDGS() as ddgs:
+                return ddgs.text(query, region="tw-tz",
+                                 max_results=15, backend="auto")
+        except DDGSException:
+            print(f"⚠️ 第 {attempt} 次搜尋沒有結果，等 2 秒再試")
+            time.sleep(2)
+    # 不能回傳空的 []：那樣會被當成「這個地點挖光了」，冷卻 1 天
+    raise RuntimeError("搜尋引擎暫時找不到文章，請稍後再試")
+```
+
+`find_blog_urls` 裡的：
+
+```python
+    with DDGS() as ddgs:
+        results = ddgs.text(query, region="tw-tz",
+                            max_results=15, backend="auto")
+```
+
+改成：
+
+```python
+    results = search_web(query)
+```
+
+| 寫法 | 意思 |
+|---|---|
+| `range(1, SEARCH_TRIES + 1)` | `attempt` 從 1 數到 5（`range` 不包含最後一個數字，所以要 `+ 1`） |
+| `return` 寫在 `try` 裡面 | 成功就帶著結果直接離開，後面不會再試 |
+| `except DDGSException` | 只接「搜尋沒有結果」這一種錯。別的錯（例如程式寫錯）照樣丟出來，不會被藏起來 |
+| 迴圈跑完都沒有 `return` | 5 次都失敗了 → `raise` |
+
+**② 改 `backend/services/gemini.py`【Mac】**
+
+最上面 `import os` 下面加一行：
+
+```python
+import time
+```
+
+`MODELS = [...]` 下面加：
+
+```python
+GEMINI_ROUNDS = 2  # 每個模型都忙線，就等 10 秒，從頭再試一輪
+```
+
+整個 `extract_attractions` 改成下面這樣。原本的 `for model in MODELS:` 整段要**往右多縮一層**（在 VS Code 選起來，按 Tab），外面再包一個 `for round_no …`：
+
+```python
+def extract_attractions(article: str, location: str) -> list[AttractionAI]:
+    prompt = PROMPT.format(location=location, article=article)
+    for round_no in range(1, GEMINI_ROUNDS + 1):
+        for model in MODELS:
+            try:
+                resp = client.models.generate_content(
+                    model=model,
+                    contents=prompt,
+                    config=types.GenerateContentConfig(
+                        response_mime_type="application/json",
+                        response_schema=list[AttractionAI],
+                    ),
+                )
+                return resp.parsed
+            except errors.ServerError as e:
+                print(f"⚠️ {model} 暫時無法使用（{e.code}），換下一個模型")
+        if round_no < GEMINI_ROUNDS:
+            print("⏳ 模型都在忙，等 10 秒再試一輪")
+            time.sleep(10)
+    raise RuntimeError("Gemini 的模型都暫時無法使用，請稍後再試")
+```
+
+- `if round_no < GEMINI_ROUNDS`：最後一輪也失敗的話就不用再等了，直接 `raise`。
+- 最多會問 Gemini 4 次（2 個模型 × 2 輪）。
+
+**③ 在 Mac 上試【Mac】**
+
+```bash
+cd ~/Desktop/travel-scheduler/backend
+uv run python -c "import services.blog_search, services.gemini; print('OK')"
+uv run python -m services.blog_search 首爾
+```
+
+- 第一行印出 `OK`：兩個檔案都沒有打錯字、縮排也對。
+- 第二行印出 1～3 個網址就對了。前面可能有幾行「⚠️ 第 1 次搜尋沒有結果」，是正常的：這就是重試在工作。
+- **不要一直搜同一個城市**：短時間內搜太多次，搜尋引擎會暫時限制你（我測的時候就遇到了）。
+
+**④ commit、push【Mac】**
+
+```bash
+cd ~/Desktop/travel-scheduler
+git add backend/services/blog_search.py backend/services/gemini.py
+git commit -m "AI 找景點：搜尋引擎、Gemini 失敗時重試"
+git push
+```
+
+**⑤ 更新主機：第一次用步驟 48 的方法【主機】**
+
+```bash
+cd ~/travel-scheduler
+git pull
+docker compose -f docker-compose.prod.yml up -d --build
+docker image prune -f
+```
+
+只有後端的映像檔要重建（前端沒改，直接用上次的），應該 1 分鐘左右就好。跑完用 `ps -a` 看一下，7 個容器都跟之前一樣。
+
+**⑥ 把今天用掉的次數歸零（只有這次測試要做）【主機】**
+
+```bash
+docker compose -f docker-compose.prod.yml exec redis redis-cli del ai_quota:user:1:2026-12-03 ai_quota:site:2026-12-03
+```
+
+印出 `(integer) 2`，就是兩個計數都刪掉了。`ai_quota:user:1:…` 是你這個帳號（編號 1）今天用了幾次；`ai_quota:site:…` 是全站今天用了幾次。日期用的是台灣時間。
+
+**⑦ 再搜一次【瀏覽器】**
+
+搜一個城市（例如首爾）。會比以前多花幾秒。還是失敗的話，【主機】跑下面這行，把最後幾十行貼給我：
+
+```bash
+docker compose -f docker-compose.prod.yml logs --since 10m worker
+```
+
+**⑧ 第二次搜尋：搜尋好了，換成 Gemini 太忙（同一天 22:33）**
+
+記錄裡看到：
+
+- 搜尋**第 2 次就成功** ✅：重試有效。
+- 第 1 篇文章太短，換第 2 篇交給 Gemini。
+- Gemini：2 個模型 × 2 輪 = 4 次，**都是 503**。
+
+我在主機上查到的：
+
+- 錯誤訊息是「This model is currently experiencing high demand」（這個模型現在需求太高）：是 Google 那邊的狀況，不是我們的設定。
+- 測了你的金鑰能用的 8 個 flash 模型，同一個時間只有 3 個有回應（`gemini-3-flash-preview`、`gemini-3.6-flash`、`gemini-3.5-flash-lite`），而且哪幾個在忙，幾分鐘就會換。
+- `gemini-2.5-flash` 回 404「新使用者已經不能用」：模型會退休。名字有 `preview` 的，更可能哪天就被收掉。
+- 順便用正式環境的 Places 金鑰查了一次「淺草寺」：**查得到** ✅，主機 IP 的限制是對的。
+
+修法：備用的模型多放幾個，而且要放**不同的**模型。`backend/services/gemini.py`：
+
+```python
+MODELS = ["gemini-3.5-flash", "gemini-3-flash-preview"]
+```
+
+改成：
+
+```python
+MODELS = [
+    "gemini-3.5-flash",
+    "gemini-3.6-flash",
+    "gemini-3-flash-preview",
+    "gemini-3.5-flash-lite",
+]
+```
+
+- 每個模型各自排隊：一個在忙，不代表別的也在忙。
+- `lite` 放最後：它比較小、比較快，比較常有空，讀文章挑景點也夠用。前面的都在忙才輪到它。
+- 最多 4 個模型 × 2 輪 = 8 次。最壞的情況大約等 2 分鐘，畫面上的進度會一直轉；SSE 最多等 10 分鐘，來得及。
+
+接著照 ③～⑤ 再做一次：Mac 上跑第一行 `import` 的檢查 → commit、push（訊息例如 `AI 找景點：Gemini 多放幾個備用模型`）→ 主機 `git pull`、`up -d --build`。不用再歸零：你今天還有 2 次。
+
+（之後可以再改進的：失敗的那次不扣次數；免費的搜尋套件如果還是常常失敗，換成正式的搜尋 API。第 6 段收尾時再看。）
+
+#### 步驟 47：重開機測試【主機】
+
+```bash
+sudo reboot
+```
+
+連線會斷掉。等 1～2 分鐘，【Mac】`ssh travel`，再【主機】：
+
+```bash
+cd ~/travel-scheduler
+docker compose -f docker-compose.prod.yml ps -a
+```
+
+- 跟步驟 45 一樣，就對了（`migrate` 還是 `Exited (0)`）。有 `Restarting` 的話，等 30 秒再看一次。
+- 瀏覽器重新整理 `http://52.196.225.127`：還是登入的狀態，剛剛建的行程還在。
+
+#### 步驟 48：以後怎麼更新（先看就好，不用做）
+
+【Mac】改完程式 → commit → push。然後【主機】：
+
+```bash
+cd ~/travel-scheduler
+git pull
+docker compose -f docker-compose.prod.yml up -d --build
+docker image prune -f
+```
+
+| 指令 | 做什麼 |
+|---|---|
+| `git pull` | 拿 GitHub 上最新的程式 |
+| `up -d --build` | 有改到的映像檔重建，容器換成新的；`migrate` 也會再跑一次，有新的資料庫遷移就會套用 |
+| `docker image prune -f` | 刪掉換下來的舊映像檔，硬碟才不會越用越滿 |
+
+- 改了主機上的 `.env` 檔，也是跑同一行 `up -d --build`。
+- 建前端的時候，舊的網站還開著，記憶體最緊，這時 swap 就是保險。
+- 換容器的那幾秒，網站可能回 502，重新整理就好（第 3 段下測過）。
+- **主機上不改程式**：都在 Mac 上改、push，主機只 `git pull`。
+
+#### 步驟 49：回報給我
+
+1. 步驟 43：① 每一行配額的名字和數字（截圖也可以）；② 預算提醒在不在；③ 新金鑰建好了沒（**不要**貼金鑰）。
+2. 步驟 44：四個檢查的結果（最後 4 個字只要說「對得上」或「對不上」）。
+3. 步驟 45：`ps -a` 的結果，和容器裡查到的 IP。
+4. 步驟 46：`curl -I` 的結果，①～⑥ 哪些正常、哪些不正常。
+5. 步驟 47：重開機之後的 `ps -a`。
+
+### 3. 這一段結束後
+
+```
+Lightsail 主機
+└── ~/travel-scheduler/            ← 新增：git clone 來的
+    ├── .env                       ← 從 Mac scp：資料庫密碼、瀏覽器地圖金鑰
+    ├── backend/.env.prod          ← 從 Mac scp，MAPS_API_KEY 換成正式環境那把
+    └── （其他都跟 GitHub 上一樣）
+
+Google Cloud
+├── 配額：每天的上限都設好
+├── 新金鑰 travel-prod-backend：只有 52.196.225.127 能用
+└── 瀏覽器地圖金鑰：多一行 http://52.196.225.127/*
+
+http://52.196.225.127              ← 網站上線（還是 http）
+
+travel-scheduler 專案
+├── backend/services/blog_search.py ← 改：搜尋失敗就重試，最多 5 次
+└── backend/services/gemini.py      ← 改：備用模型多放兩個；都忙線就等 10 秒再試一輪
+```
+
+### 4. 跟原專案對照
+
+| 項目 | 原專案 | 我們 |
+|---|---|---|
+| 主機上放什麼 | 只放 Compose 檔和 `.env.prod`，不放原始碼（映像檔是 GitHub Actions 建好的） | 整個專案 clone 下來，在主機上建 |
+| 怎麼更新 | push 到 GitHub，GitHub Actions 自動建好、自動部署 | 自己 `git pull` ＋ `up -d --build` |
+| 建映像檔時要的金鑰（瀏覽器地圖） | 存在 GitHub Secrets | 存在主機最外層的 `.env` |
+
+### 5. 常見踩雷
+
+| 症狀 | 原因 | 解法 |
+|---|---|---|
+| `scp` 說 `No such file or directory` | 主機上還沒 clone，或資料夾名字不一樣 | 先做步驟 42；`ssh travel` 之後 `ls`，要看得到 `travel-scheduler` |
+| 步驟 44【主機】那三行，在 **Mac** 上跑了（2026-12-03 遇到） | `cd ~/travel-scheduler` 在 Mac 上失敗（Mac 的專案在 `~/Desktop`），所以還停在 Mac 的專案裡：`chmod` 改到 Mac 的檔案（沒關係），`nano` 把新金鑰存進了 **Mac 的** `backend/.env.prod` | 把這個檔案 `scp` 到主機，主機就不用再 `nano`；再把 Mac 那份的 `MAPS_API_KEY` 改回開發用的那把（Mac 彩排要用） |
+| `required variable POSTGRES_PASSWORD is missing a value` | 主機上的專案最外層沒有 `.env` | 步驟 44 第一行 `scp` |
+| 建到一半出現 `Killed`，或 `exit code: 137` | 記憶體不夠 | `free -h` 看 swap 還在不在；在的話，再跑一次 `up -d --build` |
+| Mac 上 `curl -I` 停很久都沒回應 | 防火牆沒開 80，或 IP 打錯 | Lightsail →「Networking」：HTTP（80）要是所有人都能連 |
+| AI 搜尋找不到景點，交通時間、照片也都失敗 | 新金鑰的 IP 不對、還沒生效，或 API 限制少勾一個 | 等 5 分鐘；對照步驟 43 ③；步驟 45 容器裡查到的 IP 要跟金鑰上的一樣 |
+| 地圖顯示「Oops! Something went wrong」 | 瀏覽器金鑰的網站限制沒有這個網址（或 Google 不接受 IP） | 步驟 43 ④；還是不行，第 5 段有了網域再處理 |
+| 登入之後，一重新整理就登出 | 主機上的 `COOKIE_SECURE` 是 `true`（`http` 的網站，瀏覽器不會送回這種 cookie） | 改成 `false`，再 `up -d --build` |
+| 照片顯示「照片載入失敗」，但 AI 搜尋正常 | 今天的 Place Photo 配額（32 張）用完了 | 正常。Google 在美國太平洋時間半夜重新計算，大約是台灣下午 3、4 點 |
+| 重開機之後 `ps -a` 有 `Restarting` | 後端比資料庫先開好，連不上就自己重開 | 等 30 秒再看；一直是 `Restarting` 才看 `docker compose -f docker-compose.prod.yml logs backend` |
+| `ps -a` 的 IMAGE 欄是 `sha256:…`，不是 `travel-frontend`（2026-12-03 遇到） | 那個服務的程式沒改，容器沒換；名字已經指到後來建的映像檔，舊的被 `docker image prune` 清掉 | 網站不受影響。想顯示回來：`docker compose -f docker-compose.prod.yml up -d --force-recreate frontend` |
+| `git pull` 說 `Your local changes … would be overwritten` | 在主機上直接改了程式 | 主機上不改程式。跟我說，一起處理 |
+
+### 📌 這一段的 3 個重點
+
+1. **程式走 GitHub，祕密走 `scp`**：`.env` 不進 git，從 Mac 直接傳到主機。
+2. **開站之前先裝好保險絲**：交通時間、照片不用登入，Google 每天的配額是唯一真的會停的上限。
+3. **正式環境的後端金鑰只給主機的 IP 用**；`restart: unless-stopped` 加上 Docker 開機自動啟動，重開機網站會自己回來。
+
+### 6. 小測驗
+
+（提示：每題都可以用「如果不這樣做，會發生什麼壞事？」來想。）
+
+1. 為什麼 `.env` 不跟著 `git clone` 一起拿，要另外用 `scp` 傳？
+2. 正式環境的後端金鑰鎖了主機的 IP。如果把它放進你 Mac 上的 `backend/.env` 拿來開發，會怎樣？
+3. 程式已經有「要登入、每天有上限」了，為什麼還一定要先設好 Google 每天的配額才開站？
+4. 主機重開機，網站為什麼會自己回來？哪兩個設定少了一個就不會？
+
+<details>
+<summary>點開看解答</summary>
+
+1. 你的 GitHub 專案是公開的，`.env` 進了 git 就等於把資料庫密碼和金鑰貼在網路上。就算之後刪掉，git 的歷史裡還找得到。
+2. 從你家連 Google，Google 看到的是你家的 IP，不是 `52.196.225.127`，所以會被拒絕：AI 搜尋、交通時間、照片都會失敗。
+3. 程式的上限只管 AI 搜尋。交通時間、照片不用登入、沒有次數上限，誰都能一直呼叫，每次都用掉 Google 的額度。只有 Google 每天的配額會真的停下來，最壞是當天功能不能用，但不會收錢。
+4. Docker 開機自動啟動（`systemctl is-enabled docker` 是 `enabled`）讓 Docker 自己開起來；`restart: unless-stopped` 讓 Docker 把容器開回來。少了前面那個，Docker 根本沒開；少了後面那個，Docker 開了，但容器不會跟著開。
+
+</details>
+
+#### 你的實作紀錄（2026-12-03）
+
+- 步驟 42：主機 clone 到 `0a8a0fe`（跟 Mac 一樣）。
+- 步驟 43：
+  - ① 配額：回報「都已改完」。Places API (New) 頁面上看到的名字是 `SearchTextRequest per day`（原本 75,000）。
+  - ② 預算：Cloud Billing 的「預算和上限」裡**一個都沒有**（第 3 課那個不在），照步驟新建。
+  - ③ 新金鑰 `travel-prod-backend` 建好，鎖 `52.196.225.127`。
+- 步驟 44：【主機】那三行不小心在 Mac 上跑了，新金鑰存進了 Mac 的 `backend/.env.prod`。改成把這份 `scp` 到主機（最後 4 個字對得上），再把 Mac 那份的 `MAPS_API_KEY` 改回開發用的那把。兩邊的 `.env` 檔都是 `-rw-------`。
+- 步驟 45（我用 `ssh travel` 只讀檢查）：
+  - 7 個容器都對：db、redis `healthy`，`migrate` 是 `Exited (0)`，其他 `Up`。
+  - 後端容器連出去的 IP 是 `52.196.225.127`，跟新金鑰的限制對得上。
+  - 記憶體用了 883Mi（6 個容器加起來大約 350 MB），swap 幾乎沒用到；硬碟用了 14%。
+  - 最近 30 分鐘的後端、worker、migrate 記錄沒有錯誤。
+- 步驟 46（從 Mac 測）：首頁 200，`Server: nginx` 沒有版本號；`/api/me` 是 `null`（還沒登入）、`/api/destinations` 是 `[]`（全新的資料庫）；`/docs` 是 404。
+- 步驟 46 ④ AI 搜尋：3 次都失敗（台中 2 次搜尋引擎 0 筆、東京 1 次 Gemini 503），今天的次數也用完了。我在主機上查：只試一次大約一半會失敗；Gemini 之後再測就正常。修法寫在「步驟 46 之後」（重試）；加了重試後，主機上 6 個城市全部成功。
+- 步驟 46 之後 ①～⑦ 做完，第二次搜尋（首爾）：搜尋第 2 次就成功；Gemini 4 次都 503（需求太高）。我測了 8 個模型，同一時間只有 3 個有回應；正式環境的 Places 金鑰查「淺草寺」成功。加了 ⑧：備用模型改成 4 個。
+- ⑧ 之後第三次搜尋（首爾）：搜尋第 2 次成功；Gemini 前 3 個模型 503，第 4 個 `gemini-3.5-flash-lite` 200 → AI 找到 15 個，Google 查證後**全部新增**（24 秒）。正式環境的 Places 金鑰在真實流程裡也正常了。
+- 步驟 46：網頁測試你回報「都沒問題」，首爾的景點也看得到。
+- 步驟 47：主機 14:45（UTC）重開機，容器全部自己回來（`migrate` 還是 `Exited (0)`）。
+- `ps -a` 裡 frontend 的 IMAGE 顯示 `sha256:4ba7…`，不是 `travel-frontend`：前端程式沒改，所以容器沒換；但 `travel-frontend` 這個名字已經指到後來建的映像檔，舊的那個被 `docker image prune` 清掉了。網站不受影響。要讓它顯示回來：`docker compose -f docker-compose.prod.yml up -d --force-recreate frontend`。
+- 步驟 43 ② 預算：US$5 的預算**建好了** ✅。配額 6 行的完整名字沒有記下來（你回報「都已改完」）。
+
+---
+
+## 第 5 段：網域＋HTTPS
+
+到第 4 段，網站用 `http://52.196.225.127` 打得開，但有兩個問題：IP 很難記，放不進履歷；`http` 沒有加密，帳號密碼都是明碼。這一段兩個一起解決。
+
+| | 做什麼 |
+|---|---|
+| **上** | 買網域，讓網域指到主機：做完用 `http://你的網域` 打得開 |
+| 下 | HTTPS：開 443 埠、用 certbot 跟 Let's Encrypt 拿憑證、Nginx 加上 HTTPS 和轉址、自動更新憑證、`COOKIE_SECURE=true`、Google 瀏覽器金鑰加上網域 |
+
+## 第 5 段上：買網域、指到主機
+
+### 開始前查到的（2026-12-04）
+
+| 問題 | 查到的 |
+|---|---|
+| `.com` 多少錢？ | 註冊局（Verisign）的批發價 2026-11-01 從 10.26 漲到 10.97 美元。註冊商再加上自己的價錢 |
+| 哪家便宜？ | **Cloudflare** 照成本賣、不加價：約 **11.17 美元／年**。**Porkbun** 約 11.81 美元／年（註冊、續約同價）。Namecheap 第一年常常有折扣，但續約要 14～20 美元。第三方網站整理的數字不完全一樣，**以結帳畫面為準** |
+| Cloudflare 有什麼限制？ | 網域要用 Cloudflare 的 DNS（我們本來就要用）；帳號的 email 要先驗證；不支援中文網域 |
+| 我的個人資料會被公開嗎？ | 註冊網域一定要填真實的聯絡資料，但 Cloudflare、Porkbun 都會在公開查詢（WHOIS）裡**遮掉**（註冊局允許的話） |
+| 原專案怎麼做 HTTPS？ | Nginx 只開 80，前面放 **Cloudflare 代理**：瀏覽器到 Cloudflare 是 HTTPS，Cloudflare 到主機是 HTTP |
+| Let's Encrypt 現在的規定？（第 5 段下用） | 憑證現在 **90 天**；2027-02-10 起 64 天，2028-02-16 起 45 天，所以一定要**自動更新**。2025-06-04 起**不再寄「快到期」的信**，要自己檢查 |
+
+資料來源：[Cloudflare Registrar](https://www.cloudflare.com/products/registrar/)、[Cloudflare：註冊網域](https://developers.cloudflare.com/registrar/get-started/register-domain)、[.com 續約價格比較（第三方）](https://www.renewtracker.net/domains/domain-renewal-price-comparison/)、[Cloudflare vs Porkbun vs Namecheap（第三方）](https://elvisonunwa.com/vs/cloudflare-vs-porkbun-vs-namecheap)、[Porkbun FAQ](https://porkbun.com/about/porkbun-faq)、[Let's Encrypt：90 天變 45 天](https://letsencrypt.org/2025/12/02/from-90-to-45)、[Let's Encrypt：到期通知信停止](https://letsencrypt.org/2025/06/26/expiration-notification-service-has-ended)
+
+### 1. 學到的觀念
+
+#### 網域和 DNS：店名和電話簿
+
+| 名詞 | 意思 | 像什麼 |
+|---|---|---|
+| 網域（domain） | `travel-xxx.com` 這種好記的名字 | 店名 |
+| IP | `52.196.225.127`，電腦真正的地址 | 店的地址 |
+| DNS | 把網域查成 IP 的系統 | 電話簿 |
+| 註冊商（registrar） | 賣網域給你的公司（Cloudflare、Porkbun…），每年續約 | 登記店名的地方 |
+| DNS 紀錄（record） | 電話簿裡的一行 | 「這個店名 → 這個地址」 |
+
+瀏覽器打開 `http://你的網域`，會先問 DNS：「這個網域在哪個 IP？」拿到 `52.196.225.127`，再連過去。
+
+#### 兩種 DNS 紀錄
+
+| 類型 | 寫法 | 意思 |
+|---|---|---|
+| **A** | `@` → `52.196.225.127` | 網域本身（`@` 代表「網域本身」，沒有前綴） → 這個 IPv4 |
+| **CNAME** | `www` → `你的網域` | `www.你的網域` 跟網域本身一樣，去查網域本身的 IP |
+
+`www` 用 CNAME 指回網域本身：以後 IP 要換，只要改 A 那一行。第 5 段下會把 `www` 轉到不帶 `www` 的網址，兩個都打得開，但網址列只會顯示一種。
+
+不加 AAAA（IPv6）：固定 IP 只有 IPv4，IPv6 的位址沒有固定。
+
+#### Cloudflare 的橘色雲、灰色雲
+
+Cloudflare 的 DNS 紀錄有一個「Proxy status」（代理狀態）開關：
+
+| | 瀏覽器連到誰 | HTTPS 憑證是誰的 |
+|---|---|---|
+| **橘色雲（Proxied）** | Cloudflare，Cloudflare 再轉給主機 | Cloudflare 的（原專案就是這樣） |
+| **灰色雲（DNS only）** ← 我們用這個 | 直接連到主機 | 我們自己的（Let's Encrypt，第 5 段下） |
+
+這一段要學的是「主機自己的 HTTPS」，所以用**灰色雲**。橘色雲還有 CDN、擋攻擊這些好處，但瀏覽器到主機中間多了一層，第 5 段下的 certbot、記錄裡的使用者 IP 都會變得比較複雜。
+
+橘色雲時，Cloudflare 到主機這一段怎麼走，有兩種設定（Cloudflare 的「SSL/TLS 加密模式」）：
+
+| 模式 | Cloudflare → 主機 | 安全嗎 |
+|---|---|---|
+| Flexible（彈性） | **HTTP，沒加密**（原專案主機只開 80，就是這種） | 瀏覽器上看到鎖頭，但密碼在 Cloudflare 到主機這一段是明碼 |
+| **Full (strict)（完整，嚴格）** | HTTPS，而且檢查主機的憑證是真的 | 全程加密。主機要有自己的憑證，也就是第 5 段下要做的 |
+
+所以順序是：先用灰色雲把主機自己的 HTTPS 做好（第 5 段下）；之後想要 CDN、擋攻擊，再打開橘色雲、選 **Full (strict)**，兩個疊在一起用（業界常見的做法）。到時候還要多做兩件事：Nginx 設定「真正的使用者 IP」（不然記錄裡全都是 Cloudflare 的 IP）；Lightsail 的 80、443 只開給 Cloudflare 的 IP（不然別人還是可以繞過 Cloudflare，直接連主機）。第 5 段下做完再決定要不要做。
+
+#### TTL：電話簿可以記多久
+
+DNS 查到的結果，各地的電腦會記一段時間（TTL），時間到才重新查。Cloudflare 選 **Auto** 就好（大約 5 分鐘）。新買的網域，第一次全世界查得到，可能要幾分鐘到幾小時。
+
+#### 買網域要注意
+
+- **結尾（TLD）**：`.com` 最通用。`.dev`、`.app` 一定要 HTTPS 才打得開（瀏覽器內建的規定），第 5 段上用瀏覽器測不了，要用 `curl`。
+- **名字**：短、好打、全部小寫；可以用 `-`。不要用別人的商標（例如 Google、Airbnb）。面試官會看到，可以用你的英文名字加上作品的名字。
+- **自動續約要開著**：忘記續約，網域過期，網站就打不開了，名字還可能被別人買走。
+- **驗證 email**：買完會寄一封「驗證聯絡人」的信。這是 ICANN（管理網域的組織）的規定，沒點的話，網域過一陣子會被**暫停**。
+
+### 2. 實作步驟
+
+#### 步驟 50：買網域【網頁】
+
+用 **Cloudflare**（照成本賣、DNS 免費，業界很常用）。想用 Porkbun 也可以，DNS 的設定意思一樣，跟我說，我改成 Porkbun 的步驟。
+
+1. 打開 https://dash.cloudflare.com ，註冊帳號（已經有就登入）。**先去信箱點驗證信**：email 沒驗證，不能買網域。
+2. 左邊選單「**Domain Registration**」（網域註冊）→「**Register Domains**」（註冊網域）。
+3. 搜尋你想要的名字（例如 `xxx-travel`）。選 `.com`，按「**Purchase**」（購買）。搜尋結果裡沒有的，就是已經被別人買走了。
+4. 年數：**1 年**；**自動續約（Auto-renew）打開**。
+5. 填聯絡資料（要真的，公開查詢會被遮掉）、付款 → 完成。
+6. 去信箱找「驗證聯絡人 email」那封信，點裡面的連結。
+
+（Cloudflare 的介面是中文的話，按鈕的位置一樣，名字是翻譯過的。）
+
+#### 步驟 51：網域指到主機【網頁】
+
+在 Cloudflare 點你的網域 → 左邊「**DNS**」→「**Records**」（記錄）。
+
+如果已經有 `@`（或寫成你的網域）、`www` 的 A、AAAA、CNAME 紀錄，先刪掉。然後「**Add record**」（新增記錄），新增兩筆：
+
+| Type | Name | 內容 | Proxy status | TTL |
+|---|---|---|---|---|
+| **A** | `@` | IPv4 address：`52.196.225.127` | **DNS only**（灰色雲） | Auto |
+| **CNAME** | `www` | Target：你的網域（例如 `xxx-travel.com`） | **DNS only**（灰色雲） | Auto |
+
+⚠️ Proxy status 預設是**橘色雲**（Proxied），一定要點一下，變成灰色的「DNS only」再存。**兩筆都要**：A 那筆已經存成橘色的話，按「編輯」改成灰色。
+
+⚠️ CNAME 的「目標」填**網域本身**（`xxx-travel.com`），**不要**加 `www`。寫成 `www.xxx-travel.com`，就是「`www` 去查 `www`」，自己指自己，Cloudflare 會說 `CNAME content cannot reference itself`（2026-12-04 遇到）。
+
+#### 步驟 52：確認生效【Mac】＋【瀏覽器】
+
+把 `你的網域` 換成你買的（例如 `xxx-travel.com`）：
+
+```bash
+dig +short 你的網域
+dig +short www.你的網域
+```
+
+| 看到 | 意思 |
+|---|---|
+| `52.196.225.127` | ✅ 生效了（`www` 那行會先印網域本身，再印 IP） |
+| 什麼都沒印 | 還沒生效：等 5～10 分鐘再試。新網域偶爾要等到幾小時 |
+| `104.…` 或 `172.67.…` 開頭的 IP | 那是 Cloudflare 的 IP：Proxy status 還是**橘色雲**，回步驟 51 改成灰色 |
+
+生效之後，用 `curl` 從 Mac 連 `http://你的網域`（**`http`**，還不是 `https`）：
+
+```bash
+curl -I http://你的網域
+```
+
+第一行是 `HTTP/1.1 200 OK`、有一行 `Server: nginx` ✅。Nginx 的 `server_name _` 代表「不管用哪個名字連進來都接」，所以不用改任何設定。
+
+**`.dev`、`.app` 的網域，瀏覽器現在還打不開，這是正常的**：這兩種網域整個被瀏覽器列在「一定要 HTTPS」的名單上（HSTS preload），打 `http://` 也會被瀏覽器自動改成 `https://`，而我們還沒有憑證，所以會看到「無法連線」或憑證錯誤。`curl` 不管這個名單，所以用 `curl` 測。第 5 段下有了憑證，瀏覽器就打得開了。（Let's Encrypt 驗證網域時走的是 `http`，不受這個名單影響。）
+
+`.com` 的網域可以直接用瀏覽器打開 `http://你的網域`：看得到首頁；編輯頁的地圖會是「Oops」（瀏覽器金鑰還沒加上這個網域，第 5 段下一起加）。
+
+#### 步驟 53：回報給我
+
+1. 你買的網域（網域本來就是公開的，貼給我沒關係）。
+2. 兩行 `dig` 印出來的結果。
+3. `http://你的網域` 有沒有打開網站。
+
+我會從外面再查一次 DNS，然後寫第 5 段下（HTTPS），裡面的指令會直接用你的網域。
+
+#### 你的實作紀錄（2026-12-04）
+
+- 網域：**`travel-scheduler.dev`**（Cloudflare）。`.dev` 一定要 HTTPS，所以這一段用 `curl` 測、不用瀏覽器。
+- 步驟 51 遇到兩個問題，都改好了：
+  - CNAME 的目標填成 `www.travel-scheduler.dev`（自己指自己）→ 改成 `travel-scheduler.dev`。
+  - A 那筆一開始是橘色雲（查到的是 Cloudflare 的 `172.67.…`、`104.21.…`）→ 改成「僅 DNS」。
+- 我從外面查（Cloudflare 自己的 DNS 伺服器、1.1.1.1、8.8.8.8）：網域本身、`www` 都是 `52.196.225.127` ✅；用這個網域名稱連到主機，回 `200`、`Server: nginx` ✅。
+- 你家的網路還記著舊的結果（快取），等 TTL 過了就會更新。
+
+---
+
+## 第 5 段下：HTTPS
+
+### 開始前查到的、測過的（2026-12-04）
+
+| 問題 | 結果 |
+|---|---|
+| certbot 現在是哪一版？怎麼裝？ | 5.10.0。官方建議用 **snap** 裝：會自動裝好「一天檢查兩次、快到期就更新」的計時器（`snap.certbot.renew.timer`）；用 pip 裝的不會 |
+| 一定要給 email 嗎？ | 不用。Let's Encrypt 2025 年起不寄到期通知，也不保存 email。我用 certbot 5.10 測過：不填 email 也能註冊（`Account registered.`） |
+| 更新憑證之後，Nginx 會自己換新的嗎？ | 不會：Nginx 開起來時就把憑證讀進記憶體了。要用 `--deploy-hook`（拿到新憑證之後要跑的指令）叫 Nginx 重新讀一次 |
+| 測試的 `--dry-run` 會跑 deploy hook 嗎？ | 預設不會，加上 `--run-deploy-hooks` 才會（certbot 的說明寫的） |
+| Nginx 的 HTTPS 設定（在 Mac 上用自己做的假憑證、假前端測） | `nginx -t` 通過；`http://網域/trips/5?x=1` → 301 到 `https://travel-scheduler.dev/trips/5?x=1`（路徑完整保留）；`www`（http、https 都是）→ 轉到不帶 `www`；用 IP 連 → 也轉到網域；HTTPS 是 **HTTP/2 200**，有 HSTS，`server: nginx` 沒有版本號；前端收到 `X-Forwarded-Proto: https`；`/.well-known/acme-challenge/` 在 http 上照樣拿得到 |
+| SSE 經過 HTTPS（HTTP/2）會不會被卡住？ | 不會：第 0、1、2 秒即時收到。我們的後端本來就有送 `X-Accel-Buffering: no`（叫 Nginx 不要存起來一次送） |
+| Compose 的改法 | 兩次的改法 `docker compose config` 都通過 |
+
+資料來源：[Certbot 官方說明](https://certbot.eff.org/instructions?ws=other&os=snap)、[Certbot 文件（更新憑證、hook）](https://eff-certbot.readthedocs.io/en/stable/using.html#renewing-certificates)、[Let's Encrypt：HTTP-01 驗證](https://letsencrypt.org/docs/challenge-types/)、[Let's Encrypt：到期通知信停止](https://letsencrypt.org/2025/06/26/expiration-notification-service-has-ended)、[Mozilla 的 TLS 設定建議](https://ssl-config.mozilla.org/)
+
+### 1. 學到的觀念
+
+#### 憑證：網站的身分證
+
+HTTPS 要做兩件事：**加密**（中間的人看不到內容）、**證明身分**（你連到的真的是 `travel-scheduler.dev`，不是冒充的）。
+
+證明身分要靠**憑證**：像身分證，要由大家都相信的單位（CA，憑證機構）發。瀏覽器內建一份「相信哪些 CA」的名單，**Let's Encrypt** 就在名單上，而且免費。
+
+| 檔案 | 是什麼 | 誰能看 |
+|---|---|---|
+| `fullchain.pem` | 憑證（公開的，每個連進來的瀏覽器都會拿到） | 誰都可以 |
+| `privkey.pem` | 私鑰（證明「我真的是這張憑證的主人」） | **只有主機**：跟 SSH 的私鑰一樣，不能給任何人 |
+
+#### Let's Encrypt 怎麼確認網域是你的：放一張紙條
+
+```
+certbot（主機上）：「我要 travel-scheduler.dev 的憑證」
+Let's Encrypt：   「證明給我看：在 http://travel-scheduler.dev/.well-known/acme-challenge/ 放一張紙條，內容是 abc123…」
+certbot：          把紙條寫進主機的 /var/www/certbot/.well-known/acme-challenge/
+Nginx：            有人來拿這個路徑，就把那個資料夾裡的檔案給他
+Let's Encrypt：   從外面連過去拿紙條，內容對 → 發憑證
+```
+
+這叫 **HTTP-01 驗證**。所以 **80 埠要一直開著**：以後每次更新憑證，Let's Encrypt 都會再來拿一次紙條。
+
+#### 主機上的 certbot、容器裡的 Nginx：靠兩個資料夾溝通
+
+| 主機上的資料夾 | certbot | Nginx（容器裡，唯讀） |
+|---|---|---|
+| `/var/www/certbot` | 寫紙條 | 給 Let's Encrypt 拿紙條 |
+| `/etc/letsencrypt` | 存憑證、私鑰 | 讀憑證，用來跑 HTTPS |
+
+certbot 裝在主機上（不是容器），因為官方的 snap 版會自己裝好自動更新的計時器。
+
+#### 雞生蛋：要分兩次改
+
+- Nginx 的 HTTPS 設定要寫憑證在哪裡，**檔案不存在，Nginx 就開不起來**。
+- 但要拿到憑證，Nginx 要先能把紙條給 Let's Encrypt。
+
+所以分兩次：
+
+| 次 | 改什麼 | 這時候的網站 |
+|---|---|---|
+| 第 1 次（步驟 55） | 只加「給紙條」的路徑 | 跟現在一樣（http） |
+| 拿憑證（步驟 57） | | |
+| 第 2 次（步驟 58） | 加上 443、HTTPS、轉址 | HTTPS |
+
+每一次改完，網站都是好的，可以分開 commit。
+
+#### 自動更新
+
+| | |
+|---|---|
+| 憑證能用多久 | 現在 90 天（2027-02 起 64 天，2028-02 起 45 天） |
+| 誰來更新 | snap 版 certbot 的計時器：一天檢查兩次，**快到期才真的更新**（大約剩 30 天時） |
+| 更新完 | 跑 deploy hook：`docker exec travel-prod-nginx-1 nginx -s reload`，Nginx 重新讀憑證，**不用重開、不會斷線** |
+| 壞掉了誰會知道 | Let's Encrypt 不寄信了，要自己看：`sudo certbot certificates` 會寫還剩幾天 |
+
+#### 301、HSTS、www：網址只留一種
+
+- **301**：永久搬家。`http://` 全部轉到 `https://`；`www.` 轉到不帶 `www`。網址只留一種，書籤、Google 搜尋都只記一個。
+- **HSTS**（`Strict-Transport-Security`）：告訴瀏覽器「接下來一年，這個網域只用 https 連」。`.dev` 本來就在瀏覽器的強制名單上，加上去是業界的標準做法，換成 `.com` 也適用。
+- **HTTP/2**：同一條連線可以同時傳好幾個檔案，網頁載入比較快。Nginx 加一行 `http2 on;` 就好。
+
+#### `COOKIE_SECURE=true`
+
+登入的手環（cookie）加上 `Secure`：瀏覽器**只在 https 時**才送回來，就算有人騙你連到 `http`，手環也不會在明碼裡傳出去。第 8 課寫好的開關，現在打開。
+
+### 2. 實作步驟
+
+#### 步驟 54：開 443 埠【網頁】
+
+Lightsail → 主機 `travel-scheduler` →「**Networking**」→ 防火牆「**Add rule**」（新增規則）：
+
+| 欄位 | 原本 | 改成 |
+|---|---|---|
+| Protocols and ports →「Application」 | Custom | 下拉選 **HTTPS**：Protocol 自動變 TCP、Port 自動填 443 |
+| Source IP addresses → 第一列「Preset」 | Custom（右邊是空的） | 下拉選 **Anywhere IPv4**：右邊自動填 `0.0.0.0/0` |
+| 往下捲，按「**Add**」，多出第二列 →「Preset」 | | 選 **Anywhere IPv6**：右邊自動填 `::/0` |
+
+最下面會出現黃色的警告「This rule allows any IP address…」：網站本來就要給所有人看，正常。按「**Create**」。
+
+- 回到 Networking 分頁，規則清單多一行 **HTTPS｜TCP｜443**，來源是 IPv4、IPv6 都可以。
+- HTTP（80）**不要動**：Let's Encrypt 驗證、http 轉 https 都要用到。SSH（22）也不要動。
+- 同一頁上的「Detach static IP」「Disable IPv6 networking」**不要按**。
+
+#### 步驟 55：第 1 次改程式：給 Let's Encrypt 拿紙條的路徑【Mac】
+
+`nginx/default.conf`，在 `location / {` 的**上面**加：
+
+```nginx
+    # Let's Encrypt 驗證網域用：certbot 把驗證檔放在主機的 /var/www/certbot，這裡原樣給出去
+    location /.well-known/acme-challenge/ {
+        root /var/www/certbot;
+    }
+
+```
+
+- `location /.well-known/acme-challenge/`：網址開頭是這個的，用這一段處理；其他的還是交給 `location /`（Nginx 會選**比較長、比較精確**的那個）。
+- `root /var/www/certbot`：到這個資料夾找檔案。網址 `/.well-known/acme-challenge/abc` → 檔案 `/var/www/certbot/.well-known/acme-challenge/abc`。
+
+`docker-compose.prod.yml` 的 `nginx` → `volumes`，在 `./nginx` 那行下面加：
+
+```yaml
+      # Let's Encrypt 驗證網域用的檔案：主機上的 certbot 寫進去，Nginx 只讀
+      - /var/www/certbot:/var/www/certbot:ro
+```
+
+⚠️ 從這一步開始，`docker-compose.prod.yml` 會掛主機上的資料夾（`/var/www/certbot`，步驟 58 再加 `/etc/letsencrypt`），**只能在主機上開**，Mac 上不再用它彩排。Mac 上開發照舊。
+
+```bash
+cd ~/Desktop/travel-scheduler
+git add nginx/default.conf docker-compose.prod.yml
+git commit -m "第 10 課第 5 段下：Nginx 加上 Let's Encrypt 驗證用的路徑"
+git push
+```
+
+#### 步驟 56：更新主機，先自己放一張紙條試試【主機】＋【Mac】
+
+【主機】：
+
+```bash
+sudo mkdir -p /var/www/certbot/.well-known/acme-challenge
+cd ~/travel-scheduler
+git pull
+docker compose -f docker-compose.prod.yml up -d --build
+echo hello | sudo tee /var/www/certbot/.well-known/acme-challenge/test.txt
+```
+
+- `nginx` 會換成新的容器（`volumes` 改了）。其他容器沒改，不會動。
+- 最後一行：自己先放一張紙條，內容是 `hello`。
+
+【Mac】：
+
+```bash
+curl http://travel-scheduler.dev/.well-known/acme-challenge/test.txt
+```
+
+印出 `hello` 就對了：Let's Encrypt 等一下也拿得到。然後【主機】把測試的紙條刪掉：
+
+```bash
+sudo rm /var/www/certbot/.well-known/acme-challenge/test.txt
+```
+
+#### 步驟 57：裝 certbot、拿憑證【主機】
+
+照 [certbot 官方說明](https://certbot.eff.org/instructions?ws=other&os=snap)：
+
+```bash
+sudo snap install --classic certbot
+sudo ln -s /snap/bin/certbot /usr/bin/certbot
+certbot --version
+```
+
+印出 `certbot 5.x` 就裝好了。
+
+**先試跑**（`--dry-run`：用 Let's Encrypt 的測試環境，不會真的發憑證。失敗太多次會被暫時擋，所以先試）。整段一起貼（`\` 是「下一行接著寫」）：
+
+```bash
+sudo certbot certonly --webroot -w /var/www/certbot \
+  -d travel-scheduler.dev -d www.travel-scheduler.dev \
+  --agree-tos --non-interactive --dry-run
+```
+
+最後印出 `The dry run was successful.` 再做真的：
+
+```bash
+sudo certbot certonly --webroot -w /var/www/certbot \
+  -d travel-scheduler.dev -d www.travel-scheduler.dev \
+  --agree-tos --non-interactive \
+  --deploy-hook "docker exec travel-prod-nginx-1 nginx -s reload"
+```
+
+| 寫法 | 意思 |
+|---|---|
+| `certonly` | 只拿憑證，不要幫我改 Nginx 的設定（設定我們自己寫，在 git 裡） |
+| `--webroot -w /var/www/certbot` | 用「放紙條」的方式驗證，紙條放這個資料夾 |
+| `-d … -d …` | 一張憑證同時給網域本身和 `www` 用 |
+| `--agree-tos` | 同意 Let's Encrypt 的使用條款 |
+| `--non-interactive` | 不要問問題（也就不會問 email，用不到） |
+| `--deploy-hook "…"` | 每次拿到新憑證，叫 Nginx 重新讀。**會記起來**，以後自動更新也會跑 |
+
+成功會印出 `Successfully received certificate.`、憑證的位置（`/etc/letsencrypt/live/travel-scheduler.dev/fullchain.pem`），和到期日（大約 90 天後）。
+
+```bash
+sudo certbot certificates
+```
+
+會列出這張憑證：`Identifiers` 有兩個名字（舊版 certbot 寫 `Domains`）、`Expiry Date` 寫還剩幾天。
+
+`--deploy-hook` 會記在 `/etc/letsencrypt/renewal/travel-scheduler.dev.conf`，名字是 `renew_hook`（舊的叫法，意思一樣）。
+
+#### 步驟 58：第 2 次改程式：HTTPS【Mac】
+
+`nginx/default.conf` **整個換成**下面這樣（把 `travel-scheduler.dev` 寫死在設定裡沒關係：網域本來就是公開的）：
+
+```nginx
+# 前門：所有人都從這裡進來，再轉給前端（Next.js）。/api 由前端再轉給後端
+# 80（http）只做兩件事：Let's Encrypt 驗證網域、其他全部轉到 https
+# 443（https）才是真正的網站
+
+# 下面這幾行寫在 server 外面，所有 server 都適用
+# 錯誤頁不要寫出 Nginx 的版本號（少給別人一點資訊）
+server_tokens off;
+
+# 憑證：certbot 放在主機的 /etc/letsencrypt，Compose 掛進來（唯讀）
+ssl_certificate     /etc/letsencrypt/live/travel-scheduler.dev/fullchain.pem;
+ssl_certificate_key /etc/letsencrypt/live/travel-scheduler.dev/privkey.pem;
+# 同一個瀏覽器再連進來，沿用上次的加密設定，不用重新握手（Mozilla 建議的設定）
+ssl_session_cache shared:SSL:10m;
+ssl_session_timeout 1d;
+ssl_session_tickets off;
+
+# ---------- 80：http ----------
+server {
+    listen 80;
+    server_name _;
+
+    # Let's Encrypt 驗證網域用：certbot 把驗證檔放在主機的 /var/www/certbot，這裡原樣給出去
+    location /.well-known/acme-challenge/ {
+        root /var/www/certbot;
+    }
+
+    # 其他全部轉到 https（301：永久搬家）
+    location / {
+        return 301 https://travel-scheduler.dev$request_uri;
+    }
+}
+
+# ---------- 443：www 轉到不帶 www 的網址 ----------
+server {
+    listen 443 ssl;
+    http2 on;
+    server_name www.travel-scheduler.dev;
+
+    return 301 https://travel-scheduler.dev$request_uri;
+}
+
+# ---------- 443：真正的網站 ----------
+server {
+    listen 443 ssl default_server;
+    http2 on;
+    server_name travel-scheduler.dev;
+
+    # 告訴瀏覽器：接下來一年，這個網域只用 https 連
+    add_header Strict-Transport-Security "max-age=31536000" always;
+
+    # 用 Docker 內建的通訊錄（DNS，127.0.0.11）查 frontend 在哪裡，查到的結果只記 10 秒。
+    # 更新網站時前端容器會重建、可能換位址；不這樣寫，Nginx 會一直連舊的位址，回 502
+    resolver 127.0.0.11 valid=10s;
+    set $frontend http://frontend:3000;
+
+    location / {
+        proxy_pass $frontend;
+        proxy_http_version 1.1;
+
+        # 把「原本連進來的是誰、用哪個網址」告訴後面的前端
+        proxy_set_header Host $host;
+        proxy_set_header X-Real-IP $remote_addr;
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+        proxy_set_header X-Forwarded-Proto $scheme;
+    }
+}
+```
+
+| 這一段 | 做什麼 |
+|---|---|
+| 最上面（`server` 外面） | 所有 `server` 都適用：不顯示版本號、憑證在哪裡、加密連線的快取 |
+| 80 的 `server` | 只做兩件事：給紙條、其他全部 301 到 `https://travel-scheduler.dev` |
+| 443 的第一個 `server`（`www`） | 轉到不帶 `www` 的網址（`www` 也在憑證上，瀏覽器才不會跳警告） |
+| 443 的第二個 `server` | 真正的網站：跟原本 80 做的事一樣，交給前端；多了 HSTS。`default_server`：用 IP 或其他名字連到 443 的，也交給它 |
+| `$request_uri` | 原本網址的路徑和參數（例如 `/trips/5?x=1`），轉址時整個帶過去 |
+
+`docker-compose.prod.yml` 的 `nginx` 整段變成：
+
+```yaml
+  # 前門：只有它開放到外面（80、443 埠）
+  nginx:
+    image: nginx:1.30.6-alpine
+    restart: unless-stopped
+    ports:
+      - "80:80"
+      - "443:443"
+    volumes:
+      # 把整個 nginx 資料夾放進去，蓋掉 Nginx 預設的設定（掛資料夾，不要只掛一個檔案）
+      - ./nginx:/etc/nginx/conf.d:ro
+      # Let's Encrypt 驗證網域用的檔案：主機上的 certbot 寫進去，Nginx 只讀
+      - /var/www/certbot:/var/www/certbot:ro
+      # 憑證：整個 /etc/letsencrypt 掛進來。live 裡的檔案其實是捷徑，指到 archive 裡真正的檔案，只掛 live 會找不到
+      - /etc/letsencrypt:/etc/letsencrypt:ro
+    depends_on:
+      - frontend
+```
+
+（改了兩個地方：`ports` 多 `443`；`volumes` 多 `/etc/letsencrypt`。最上面的註解也改成 80、443。）
+
+```bash
+cd ~/Desktop/travel-scheduler
+git add nginx/default.conf docker-compose.prod.yml
+git commit -m "第 10 課第 5 段下：HTTPS（Let's Encrypt）、http 和 www 都轉到 https"
+git push
+```
+
+#### 步驟 59：更新主機【主機】
+
+```bash
+cd ~/travel-scheduler
+git pull
+docker compose -f docker-compose.prod.yml up -d --build
+docker compose -f docker-compose.prod.yml exec nginx nginx -t
+docker compose -f docker-compose.prod.yml ps -a
+```
+
+- `nginx -t`：檢查設定，印出 `syntax is ok`、`test is successful`。
+- `ps -a`：`nginx` 的 PORTS 多了 `443`，7 個容器都跟之前一樣。
+
+#### 步驟 60：登入的手環只走 https、地圖金鑰換成網域【主機】＋【網頁】
+
+【主機】：
+
+```bash
+nano backend/.env.prod
+```
+
+`COOKIE_SECURE=false` 改成 `COOKIE_SECURE=true` → `Ctrl + O`、Enter、`Ctrl + X`。然後：
+
+```bash
+grep COOKIE_SECURE backend/.env.prod
+docker compose -f docker-compose.prod.yml up -d --build
+```
+
+印出 `COOKIE_SECURE=true`；`backend`、`worker` 會換成新的容器（設定改了）。Mac 上的 `backend/.env.prod` **不要改**（Mac 上是 http）。
+
+【網頁】Google Cloud →「API 和服務」→「憑證」→ 瀏覽器地圖那把 →「網站」限制：
+
+- **新增** `https://travel-scheduler.dev/*`
+- **刪掉** `http://52.196.225.127/*`（用 IP 連會被轉到網域，用不到了）
+- `http://localhost:3000/*` 留著（開發要用）
+
+→ 儲存。最多 5 分鐘生效。
+
+#### 步驟 61：從外面測【Mac】＋【瀏覽器】
+
+```bash
+curl -I http://travel-scheduler.dev
+curl -I https://travel-scheduler.dev
+curl -I https://www.travel-scheduler.dev
+curl -I http://52.196.225.127
+echo | openssl s_client -connect travel-scheduler.dev:443 -servername travel-scheduler.dev 2>/dev/null | openssl x509 -noout -issuer -enddate
+```
+
+| 指令 | 應該看到 |
+|---|---|
+| `http://網域` | `301`，`Location: https://travel-scheduler.dev/` |
+| `https://網域` | `HTTP/2 200`，有 `strict-transport-security` |
+| `https://www…` | `301`，`Location: https://travel-scheduler.dev/` |
+| `http://IP` | `301`，`Location: https://travel-scheduler.dev/` |
+| `openssl` | `issuer` 有 `Let's Encrypt`；`notAfter` 是大約 90 天後 |
+
+瀏覽器打開 `https://travel-scheduler.dev`：
+
+| | 做什麼 | 應該看到 |
+|---|---|---|
+| ① | 網址列 | 有鎖頭，沒有警告 |
+| ② | 登入（網域是新的網址，要重新登入；第 4 段下註冊的帳號還在） | 登入成功，重新整理還是登入的狀態 |
+| ③ | 編輯頁 | 地圖出得來（如果是「Oops」，等 5 分鐘再重新整理） |
+| ④ | AI 搜尋一個新的城市 | 進度一步一步出來（SSE 經過 HTTPS 正常） |
+| ⑤ | 無痕視窗開分享頁 | 看得到 |
+
+#### 步驟 62：確認會自動更新【主機】
+
+```bash
+systemctl list-timers | grep certbot
+sudo certbot renew --dry-run --run-deploy-hooks
+```
+
+- 第一行：看得到 `snap.certbot.renew.timer`，`NEXT` 是下一次檢查的時間。
+- 第二行：用測試環境**模擬**一次更新，`--run-deploy-hooks` 讓 deploy hook 也跑一次（叫 Nginx 重新讀）。最後印出 `Congratulations, all simulated renewals succeeded`。
+
+以後想知道憑證還剩幾天：`sudo certbot certificates`（例如每個月看一次；或第 6 段再設一個會寄信提醒的檢查）。
+
+#### 步驟 63：回報給我
+
+1. 步驟 56：`curl` 有沒有印出 `hello`。
+2. 步驟 57：`sudo certbot certificates` 的結果（憑證是公開的，貼給我沒關係；**不要**貼 `privkey.pem` 的內容）。
+3. 步驟 59：`nginx -t`、`ps -a` 的結果。
+4. 步驟 61：五個指令的結果，瀏覽器 ①～⑤ 哪些正常。
+5. 步驟 62：兩行的結果。
+
+### 3. 這一段結束後
+
+```
+travel-scheduler 專案
+├── nginx/default.conf        ← 改：80 只給紙條、轉 https；443 是網站（HTTP/2、HSTS），www 轉到不帶 www
+└── docker-compose.prod.yml   ← 改：nginx 開 443、掛 /var/www/certbot、/etc/letsencrypt
+
+Lightsail 主機
+├── 防火牆：多了 443（所有人）
+├── certbot（snap）：一天檢查兩次，快到期自動更新，更新完叫 Nginx 重新讀
+├── /var/www/certbot/          ← 紙條放這裡
+├── /etc/letsencrypt/          ← 憑證、私鑰
+└── backend/.env.prod          ← COOKIE_SECURE=true
+
+Google Cloud
+└── 瀏覽器地圖金鑰：https://travel-scheduler.dev/*、http://localhost:3000/*
+
+https://travel-scheduler.dev   ← 網站（http、www、IP 都會轉到這裡）
+```
+
+### 4. 跟原專案對照
+
+| 項目 | 原專案 | 我們 |
+|---|---|---|
+| HTTPS 誰做 | Cloudflare 代理（橘色雲）：瀏覽器到 Cloudflare 是 HTTPS | 主機自己：Let's Encrypt 的憑證，Nginx 開 443 |
+| Cloudflare／主機之間 | HTTP（Nginx 只聽 80） | 沒有 Cloudflare 在中間，瀏覽器直接用 HTTPS 連到主機 |
+| 憑證更新 | Cloudflare 自己處理 | certbot 自動更新＋deploy hook 叫 Nginx 重新讀 |
+| http、www | 交給 Cloudflare | Nginx 自己 301 |
+
+### 5. 常見踩雷
+
+| 症狀 | 原因 | 解法 |
+|---|---|---|
+| 步驟 56 的 `curl` 印出 `404` | `location` 沒加、加錯位置，或 `volumes` 沒掛 `/var/www/certbot` | 對照步驟 55；`docker compose -f docker-compose.prod.yml exec nginx ls /var/www/certbot/.well-known/acme-challenge` 要看得到 `test.txt` |
+| 步驟 56 的 `curl` 連到 Cloudflare 的 IP、或說找不到主機 | 你家的網路還記著舊的 DNS | 等 30 分鐘；或在 `curl` 加 `--resolve travel-scheduler.dev:80:52.196.225.127` 先測 |
+| certbot：`Invalid response from …/.well-known/acme-challenge/…: 404` | 同上：Nginx 沒把紙條給出去 | 回步驟 56 先自己測 |
+| certbot：`Timeout during connect (likely firewall problem)` | 80 被擋了，或 DNS 不是指到主機（例如又變成橘色雲） | Lightsail 的 HTTP（80）要開著；`dig +short @1.1.1.1 travel-scheduler.dev` 要是 `52.196.225.127` |
+| certbot：`too many failed authorizations recently` | 短時間失敗太多次，Let's Encrypt 暫時擋你 | 等 1 小時；以後先 `--dry-run` |
+| 步驟 59 之後 `nginx` 一直 `Restarting` | 憑證還沒拿到，或 `/etc/letsencrypt` 沒掛進去：`cannot load certificate` | `docker compose -f docker-compose.prod.yml logs nginx` 看最後幾行；`sudo certbot certificates` 確認有憑證 |
+| `https://` 一直轉圈、最後連不上 | Lightsail 沒開 443 | 步驟 54 |
+| 地圖「Oops! Something went wrong」 | 瀏覽器金鑰的網站限制沒有 `https://travel-scheduler.dev/*` | 步驟 60；等 5 分鐘 |
+| 只改了 `nginx/default.conf`（Compose 沒改），`up -d` 之後沒變化 | Compose 只看 `docker-compose.prod.yml` 有沒有改；設定檔的內容改了它不知道 | `docker compose -f docker-compose.prod.yml exec nginx nginx -t` 確認沒錯，再 `exec nginx nginx -s reload` |
+| `renew --dry-run --run-deploy-hooks` 印出 `Hook 'deploy-hook' ran with error output: … [notice] … signal process started`（2026-12-04 遇到） | 不是錯誤：`nginx -s reload` 把通知寫在錯誤輸出，certbot 只要看到錯誤輸出就照抄 | 最後一行是 `all simulated renewals succeeded` 就沒問題 |
+| 憑證過期了：瀏覽器整頁寫「你的連線不是私人連線」（`NET::ERR_CERT_DATE_INVALID`），而且**沒有「繼續前往」的按鈕** | 自動更新失敗，沒人發現。`.dev` 有 HSTS，瀏覽器不讓人略過憑證錯誤，等於網站掛了（主機、容器其實都還在跑） | SSH 不受影響（SSH 用的是自己的金鑰，跟網站的憑證無關）：`ssh travel` → `sudo certbot renew`（成功的話 deploy hook 會自動叫 Nginx 重新讀）。失敗就看錯誤訊息，最常見的是 80 被擋、DNS 變了（例如變成橘色雲）、Nginx 沒在跑；對照上面幾行 |
+| Mac 上 `docker compose -f docker-compose.prod.yml up` 失敗 | 要掛主機上的 `/var/www/certbot`、`/etc/letsencrypt`，Mac 上沒有 | 正常：從第 5 段下開始，正式環境的 Compose 只在主機上用 |
+
+### 📌 這一段的 3 個重點
+
+1. **憑證 = 網站的身分證**，Let's Encrypt 用「放紙條」確認網域是你的，所以 **80 要一直開著**。
+2. **雞生蛋**：先讓 Nginx 能給紙條，拿到憑證之後，才加上 HTTPS 的設定。
+3. **自動更新 + deploy hook**：certbot 快到期自動換新憑證，換完叫 Nginx 重新讀。Let's Encrypt 不寄信了，要自己偶爾看 `sudo certbot certificates`。
+
+### 6. 小測驗
+
+（提示：每題都可以用「如果不這樣做，會發生什麼壞事？」來想。）
+
+1. 有了 HTTPS 之後，為什麼 80 埠還不能關？
+2. 為什麼不一次把 HTTPS 的設定寫好，要分兩次改？
+3. certbot 自動更新了憑證，如果沒有 deploy hook，會發生什麼事？
+4. `privkey.pem` 和 `fullchain.pem`，哪一個可以給別人看？
+
+<details>
+<summary>點開看解答</summary>
+
+1. 兩個原因：Let's Encrypt 每次更新憑證都要從 `http://` 拿紙條，80 關了就更新不了，90 天後憑證過期，網站就打不開；還有人會直接打 `http://`，要靠 80 把他們轉到 `https://`。
+2. HTTPS 的設定要寫憑證的位置，檔案不存在 Nginx 就開不起來，整個網站都會掛。但憑證要靠 Nginx 給紙條才拿得到。所以先只加「給紙條」，拿到憑證再加 HTTPS。
+3. 新的憑證已經在硬碟上，但 Nginx 還在用記憶體裡舊的那張。舊的到期那天，網站就會跳憑證過期的警告，直到有人重開 Nginx。
+4. `fullchain.pem`（憑證）本來就會送給每個連進來的瀏覽器，公開沒關係。`privkey.pem`（私鑰）只能在主機上：別人拿到就能冒充你的網站。
+
+</details>
+
+#### 你的實作紀錄（2026-12-04）
+
+- 步驟 54～59 完成（我從外面、主機上檢查）：
+  - `http://網域`、`https://www…`、`http://52.196.225.127` 都 301 到 `https://travel-scheduler.dev/`；`https://travel-scheduler.dev` 是 **HTTP/2 200**，有 HSTS ✅
+  - 憑證：Let's Encrypt（`YE1`），兩個名字都在上面，到期 **2027-03-04**（還剩 89 天），金鑰類型 ECDSA（certbot 5 的預設）✅
+  - 自動更新：`snap.certbot.renew.timer` 在跑；更新設定是 `webroot`、`/var/www/certbot`，`renew_hook = docker exec travel-prod-nginx-1 nginx -s reload` ✅
+  - `COOKIE_SECURE=true`，`backend`、`worker` 已經換成新的容器 ✅
+  - 兩次的 commit：`289fcd4`（驗證路徑）、`1ee9044`（HTTPS）
+- 步驟 60：瀏覽器地圖金鑰加了 `https://travel-scheduler.dev/*`、刪了 IP 那一行 ✅
+- 步驟 61：瀏覽器 ①～⑤ 全部正常（鎖頭、登入、地圖、AI 搜尋、分享頁）✅
+- 步驟 62：計時器下一次 17:28（UTC）；`renew --dry-run --run-deploy-hooks` → `Congratulations, all simulated renewals succeeded` ✅。中間那行 `Hook 'deploy-hook' ran with error output: … signal process started` 不是錯誤：`nginx -s reload` 把「已經送出重新讀取的訊號」這句通知寫在錯誤輸出（stderr），certbot 看到就照抄。
+
+---
+
+## 第 6 段：作品集收尾
+
+網站上線了，這一段讓它「可以放心長期放著、給面試官看」。
+
+> 2026-12-04 決定：順序照下表；備份用「Lightsail 自動快照＋每天 pg_dump」兩層（每月約 0.5～1 美元）；**不做共用的示範帳號**（任何人都能刪改它的行程、AI 額度也會被第一個人用完）。訪客不登入就能建行程、排行程，熱門城市先準備好（不登入也搜得到），首頁的公開行程用你自己的帳號建。
+
+| 小段 | 做什麼 | 為什麼排這裡 |
+|---|---|---|
+| （1）備份 | Lightsail 自動快照、每天 pg_dump、還原演練 | 從現在起可能有別人的資料，先保護 |
+| （2）監控 | 網站掛了寄信；備份沒跑、憑證快到期也寄信 | 出事要先知道 |
+| （3）程式補強 | AI 失敗時退還次數；交通時間、照片的 API 加保護；拿掉 `X-Powered-By` | 開始邀請人來看之前 |
+| （4）示範資料 | 熱門城市先準備好；首頁放幾個公開行程 | 程式補好、有備份之後再放 |
+| （5）README | 給面試官看的 GitHub 首頁：截圖、架構、技術選擇 | 最後寫，截圖才是最終的樣子 |
+
+## 第 6 段（1）：備份
+
+### 開始前查到的、測過的（2026-12-04）
+
+| 問題 | 結果 |
+|---|---|
+| Lightsail 自動快照多少錢？ | 打開不用錢，只算快照佔的空間：**每 GB 每月 0.05 美元**。第一張是完整的，之後每張只算「跟上一張比，有變動的部分」。主機硬碟用了大約 7.5 GB，估計每月 0.5～1 美元 |
+| 會留幾張？ | 最近 **7 張**（每天一張），第 8 張進來就刪最舊的。想永久留某一張，可以複製成「手動快照」 |
+| 什麼時候拍？ | 自己選整點（**UTC 時間**），會在那個時間之後 45 分鐘內拍好 |
+| 要注意的 | **刪掉主機，它的自動快照也會一起被刪**（手動快照不會） |
+| pg_dump 備份腳本（在 Mac 上用 PostgreSQL 17 模擬） | 跑一次：產生 `travel-…dump`，權限 `-rw-------` ✅；一個月前的舊檔被刪掉、上次失敗留下的 `.tmp` 被清掉 ✅；資料庫沒開時：回報錯誤（exit 1），**不會**留下一個看起來像備份、其實是壞的檔案 ✅ |
+| 還原演練（模擬） | 還原到另一個資料庫，筆數跟原本一樣 ✅，測完刪掉 |
+
+資料來源：[Lightsail 快照常見問題（價格、保留張數）](https://docs.aws.amazon.com/lightsail/latest/userguide/amazon-lightsail-faq-snapshots.html)、[設定自動快照](https://docs.aws.amazon.com/lightsail/latest/userguide/amazon-lightsail-configuring-automatic-snapshots.html)、[改自動快照的時間](https://docs.aws.amazon.com/lightsail/latest/userguide/amazon-lightsail-changing-automatic-snapshot-time.html)、[PostgreSQL：pg_dump](https://www.postgresql.org/docs/17/app-pgdump.html)、[PostgreSQL：pg_restore](https://www.postgresql.org/docs/17/app-pgrestore.html)
+
+### 1. 學到的觀念
+
+#### 兩層備份：各自擋不同的壞事
+
+| | Lightsail 自動快照 | pg_dump |
+|---|---|---|
+| 備份什麼 | **整台主機**的硬碟（系統、Docker、資料庫、憑證、`.env`…） | 只有**資料庫**，匯出成一個檔案 |
+| 放在哪裡 | 主機**以外**（AWS 幫你存） | 主機的硬碟上（`~/backups/db`） |
+| 留多久 | 7 天 | 14 天 |
+| 擋得住 | 主機壞掉、被刪、整台設定被改壞 | 程式寫錯把資料弄亂、不小心刪了資料：只要把資料庫還原到某一天 |
+| 怎麼還原 | 用快照**開一台新主機**，把固定 IP 接過去 | `pg_restore` 倒回資料庫，其他都不用動 |
+
+pg_dump 每天台灣時間 02:00 跑，快照 03:00 拍：**當天的 pg_dump 檔案也會被拍進快照**，所以 pg_dump 也間接有了「放在主機以外」的一份。
+
+像店裡的帳本：pg_dump 是每天晚上把帳本影印一份放在店裡的抽屜（要查哪天的帳很方便）；快照是每天把整間店拍照存到銀行保險箱（店燒掉了也還在）。
+
+#### 沒有還原過的備份，不算備份
+
+很多人是到真的出事才發現：備份檔是空的、少了某張表、或是根本不知道怎麼還原。所以做好備份後，馬上**演練一次還原**：還原到另一個資料庫（`travel_restore_test`），數一數筆數跟正式的一樣，再刪掉。正式的資料庫完全不會被碰到。
+
+#### cron：每天定時做一件事
+
+```
+0 18 * * * ubuntu /home/ubuntu/travel-scheduler/scripts/backup-db.sh >> /home/ubuntu/backups/backup.log 2>&1
+│ │  │ │ │ │      └ 要跑的指令；>> 把結果接在記錄檔後面，2>&1 連錯誤訊息一起記
+│ │  │ │ │ └ 用哪個使用者跑
+│ │  │ │ └ 星期幾（* = 每天）
+│ │  │ └ 月
+│ │  └ 日
+│ └ 時（18 點）
+└ 分（0 分）
+```
+
+主機用的是 **UTC** 時間：UTC 18:00 = 台灣 02:00。
+
+### 2. 實作步驟
+
+#### 步驟 64：打開 Lightsail 自動快照【網頁】
+
+Lightsail → 主機 `travel-scheduler` →「**Snapshots**」（快照）分頁：
+
+1. 「**Automatic snapshots**」（自動快照）那一區，點開關 → 跳出確認 → 確認。
+2. 同一區按「**Change snapshot time**」（改快照時間）→ 選 **19:00 UTC**（台灣 03:00）→「Change」。
+
+（時間只能選整點，而且要比現在晚 30 分鐘以上；如果今天已經拍過，明天才照新的時間。）
+
+#### 步驟 65：備份腳本【Mac】
+
+新增 `scripts/backup-db.sh`（專案最外層多一個 `scripts` 資料夾）：
+
+```bash
+#!/usr/bin/env bash
+# 每天備份資料庫：用 pg_dump 匯出成一個檔案，留最近 14 天
+# 主機的 /etc/cron.d/travel-backup 每天叫它一次（第 10 課第 6 段）
+set -euo pipefail
+umask 077  # 備份檔裡有會員資料（包括密碼雜湊），只有自己能讀
+
+BACKUP_DIR="$HOME/backups/db"
+KEEP_DAYS=14
+
+mkdir -p "$BACKUP_DIR"
+cd "$HOME/travel-scheduler"
+
+# 先寫到 .tmp，成功了才改成正式的名字：失敗時不會留下一個壞掉、看起來卻像備份的檔案
+FILE="$BACKUP_DIR/travel-$(date -u +%Y%m%d-%H%M).dump"
+rm -f "$BACKUP_DIR"/*.tmp
+docker compose -f docker-compose.prod.yml exec -T db \
+  pg_dump -U travel -d travel_scheduler --format=custom > "$FILE.tmp"
+mv "$FILE.tmp" "$FILE"
+
+# 刪掉超過 KEEP_DAYS 天的舊備份
+find "$BACKUP_DIR" -name "travel-*.dump" -mtime +"$KEEP_DAYS" -delete
+
+echo "$(date -u '+%F %T') OK $FILE $(du -h "$FILE" | cut -f1)"
+```
+
+| 寫法 | 意思 |
+|---|---|
+| `set -euo pipefail` | 任何一行失敗就停下來（不然前面失敗了，後面還是會印 OK） |
+| `umask 077` | 這個腳本建的檔案、資料夾，只有自己能讀寫 |
+| `exec -T db pg_dump …` | 在 `db` 容器裡跑 `pg_dump`，結果從 `>` 存到主機上的檔案。`-T`：不要假裝是終端機，不然二進位的備份檔會被弄壞 |
+| `--format=custom` | PostgreSQL 自己的格式：有壓縮，用 `pg_restore` 還原，可以只還原某幾張表 |
+| `find … -mtime +14 -delete` | 刪掉修改時間超過 14 天的備份 |
+
+設成可以執行、commit：
+
+```bash
+cd ~/Desktop/travel-scheduler
+chmod +x scripts/backup-db.sh
+git add scripts/backup-db.sh
+git commit -m "第 10 課第 6 段：資料庫備份腳本"
+git push
+```
+
+（`chmod +x` 會記在 git 裡，主機 `git pull` 下來也是可以執行的。）
+
+#### 步驟 66：在主機上先手動跑一次【主機】
+
+```bash
+cd ~/travel-scheduler
+git pull
+./scripts/backup-db.sh
+ls -l ~/backups/db
+```
+
+- 印出一行 `… OK /home/ubuntu/backups/db/travel-…dump 大小` 就對了。
+- `ls -l`：檔案權限是 `-rw-------`。
+
+#### 步驟 67：每天自動跑【主機】
+
+整段一起貼（從 `sudo tee` 到最後的 `EOF`）：
+
+```bash
+sudo tee /etc/cron.d/travel-backup <<'EOF'
+0 18 * * * ubuntu /home/ubuntu/travel-scheduler/scripts/backup-db.sh >> /home/ubuntu/backups/backup.log 2>&1
+EOF
+```
+
+- 它會把寫進去的那一行印出來。
+- `/etc/cron.d/` 裡的檔案，cron 會自己讀，不用重開什麼。檔名不能有 `.`。
+- 明天之後看記錄：`tail ~/backups/backup.log`，每天多一行 `OK`。
+
+#### 步驟 68：還原演練【主機】
+
+還原到一個**測試用**的資料庫，跟正式的比筆數，再刪掉。一行一行貼：
+
+```bash
+cd ~/travel-scheduler
+LATEST=$(ls -t ~/backups/db/travel-*.dump | head -1)
+echo $LATEST
+docker compose -f docker-compose.prod.yml exec -T db createdb -U travel travel_restore_test
+docker compose -f docker-compose.prod.yml exec -T db pg_restore -U travel -d travel_restore_test --no-owner < $LATEST
+docker compose -f docker-compose.prod.yml exec -T db psql -U travel -d travel_restore_test -c "select (select count(*) from users) as users, (select count(*) from trips) as trips, (select count(*) from destinations) as destinations"
+docker compose -f docker-compose.prod.yml exec -T db psql -U travel -d travel_scheduler -c "select (select count(*) from users) as users, (select count(*) from trips) as trips, (select count(*) from destinations) as destinations"
+docker compose -f docker-compose.prod.yml exec -T db dropdb -U travel travel_restore_test
+```
+
+| 指令 | 做什麼 |
+|---|---|
+| `LATEST=$(…)` | 找最新的備份檔，記在 `LATEST` 這個變數裡 |
+| `createdb … travel_restore_test` | 開一個空的測試資料庫 |
+| `pg_restore … < $LATEST` | 把備份倒進測試資料庫（`--no-owner`：不管原本是誰建的） |
+| 兩行 `psql` | 測試的、正式的各數一次：users、trips、destinations 的筆數要**一樣**（中間有人新增資料的話，正式的會比較多） |
+| `dropdb` | 測完刪掉測試資料庫 |
+
+#### 步驟 69：回報給我
+
+1. 步驟 64：自動快照打開了沒、時間設幾點。
+2. 步驟 66：腳本印出的那一行、`ls -l` 的結果。
+3. 步驟 67：`cat /etc/cron.d/travel-backup` 的結果。
+4. 步驟 68：兩次筆數。
+
+明天（12/5）之後再補：`tail ~/backups/backup.log`（cron 有沒有自己跑），和 Snapshots 分頁有沒有出現第一張自動快照。
+
+### 萬一真的要還原（先不要做）
+
+**只是資料壞了**（主機正常）：先跟我說。大致是：停掉後端和 worker（才不會有人在寫資料）→ 刪掉正式資料庫、建一個空的 → 用 `pg_restore` 倒回去 → 開回後端和 worker。
+
+**整台主機壞了**：Lightsail → Snapshots → 選一張自動快照 →「Create new instance」（用快照開一台新的主機）→ 把固定 IP 從舊主機拆下來、接到新主機。網域、Google 金鑰都指著固定 IP，不用改。
+
+### 3. 這一段結束後
+
+```
+travel-scheduler 專案
+└── scripts/backup-db.sh        ← 新增：pg_dump 備份，留 14 天
+
+Lightsail 主機
+├── /etc/cron.d/travel-backup   ← 新增：每天 UTC 18:00（台灣 02:00）跑備份
+└── ~/backups/
+    ├── db/travel-….dump        ← 每天一個
+    └── backup.log              ← 每天一行 OK
+
+Lightsail
+└── 自動快照：每天 UTC 19:00（台灣 03:00），留 7 張
+```
+
+### 4. 跟原專案對照
+
+| 項目 | 原專案 | 我們 |
+|---|---|---|
+| 資料庫在哪裡 | AWS RDS（託管的資料庫，AWS 自己會備份） | 主機上的 Docker 容器，所以**備份要自己做** |
+| 備份 | RDS 的自動備份 | Lightsail 自動快照（整台）＋每天 pg_dump（資料庫） |
+
+### 5. 常見踩雷
+
+| 症狀 | 原因 | 解法 |
+|---|---|---|
+| `./scripts/backup-db.sh: Permission denied` | 沒有 `chmod +x`，或 commit 之前沒做 | Mac 上 `chmod +x scripts/backup-db.sh`、commit、push；主機 `git pull` |
+| 腳本印出 `service "db" is not running` | 資料庫容器沒在跑 | `docker compose -f docker-compose.prod.yml ps -a` 看 `db`；備份不會留下壞檔案，修好再跑 |
+| `backup.log` 隔天還是空的 | cron 的那一行打錯、檔名有 `.`、最後沒有換行 | `cat /etc/cron.d/travel-backup` 對照步驟 67；`grep CRON /var/log/syslog \| tail` 看 cron 有沒有跑 |
+| `createdb: database "travel_restore_test" already exists` | 上次演練到一半，沒刪掉 | 先跑最後那行 `dropdb`，再從頭做 |
+| 步驟 68 測試的筆數比正式的少很多 | 備份檔是很久以前的，或還原時有錯誤 | 看 `echo $LATEST` 的日期；`pg_restore` 有印錯誤的話貼給我 |
+| Snapshots 分頁一直沒有自動快照 | 開關沒打開，或還沒到時間（時間之後 45 分鐘內才會拍） | 隔天再看；還是沒有就截圖給我 |
+
+### 📌 這一段的 3 個重點
+
+1. **兩層備份**：快照在主機以外（整台救得回來）；pg_dump 方便只還原資料庫。
+2. **沒還原過的備份不算備份**：還原到測試資料庫、比筆數。
+3. **cron + UTC**：主機的時間是 UTC，台灣要加 8 小時。
+
+### 6. 小測驗
+
+（提示：每題都可以用「如果不這樣做，會發生什麼壞事？」來想。）
+
+1. 已經有每天的 pg_dump 了，為什麼還要 Lightsail 快照？
+2. 為什麼 pg_dump 排在快照的前一個小時？
+3. 備份腳本為什麼要先寫到 `.tmp`，成功了才改名？
+4. 要把整台主機刪掉重建之前，為什麼要先把自動快照複製成手動快照？
+
+<details>
+<summary>點開看解答</summary>
+
+1. pg_dump 的檔案就在主機的硬碟上，主機壞了、被刪了，備份也一起沒了。快照存在主機以外，整台都救得回來。
+2. 這樣當天的 pg_dump 檔案會被拍進快照裡，等於 pg_dump 也有一份放在主機以外。
+3. 如果 pg_dump 跑到一半失敗，直接寫正式的檔名，就會留下一個「看起來像備份、其實是壞的」檔案；真的要還原時才發現不能用。先寫 `.tmp`，失敗了就只是一個 `.tmp`，下次會被清掉。
+4. 刪掉主機，它的自動快照會一起被刪；手動快照不會。
+
+</details>
+
+#### 你的實作紀錄（2026-12-05）
+
+- 步驟 64：自動快照打開了，時間台灣 03:00（UTC 19:00）✅
+- 步驟 65、66：`backup-db.sh` 拉到主機是 `100755`（可以執行）；手動跑一次 → `travel-20261205-1113.dump`（21 KB，`-rw-------`）；`~/backups`、`~/backups/db` 都是 `drwx------` ✅
+- 步驟 67：`/etc/cron.d/travel-backup` 是 root 的、`-rw-r--r--`，那一行最後有換行；cron 服務在跑 ✅。第一次自動跑：UTC 12/5 18:00（台灣 12/6 02:00）
+- 我用 `pg_restore --list`（只讀，不碰資料庫）看了備份檔：6 張表的資料都在（`alembic_version`、`destinations`、`itinerary_items`、`trip_places`、`trips`、`users`）✅
+- 正式資料庫現在：users 1、trips 0、destinations 30、itinerary_items 0
+- 還沒做：步驟 68 還原演練
+
+## 第 6 段（2）：監控
+
+### 開始前查到的、測過的（2026-12-05）
+
+| 問題 | 結果 |
+|---|---|
+| UptimeRobot 免費方案 | 50 個監控、**每 5 分鐘**檢查一次。**憑證到期提醒要付費**（免費方案不檢查憑證），所以憑證另外用下面的方法 |
+| Healthchecks.io 免費方案（Hobbyist） | **20 個檢查**，0 元。用法：工作做完就去打它給的網址（`https://hc-ping.com/…`）「打卡」；超過時間沒打卡，就寄信 |
+| 現在的 `/health` | 不在 `/api` 底下：從外面連會被 Nginx 交給前端，前端只轉 `/api/…`，所以拿到的是前端的 404。而且只回 `ok`，不檢查資料庫、Redis。沒有其他地方用到它 |
+| 新的 `/api/health`（在 Mac 上用臨時的 PostgreSQL、Redis 測） | 兩個都正常 → `200 {"status":"ok"}`；停掉 Redis → **500**；停掉 PostgreSQL → **500**（都是馬上回，不會卡住）；開回來 → 自動恢復 200 |
+| 憑證檢查腳本 | 用你網站真的憑證測：門檻 20 天 → OK；門檻 100 天 → 不 OK（只剩 89 天）。主機上的 OpenSSL 3.0.13 結果一樣，主機也連得到自己的網域 |
+| 打卡（用本機的假伺服器接） | 備份成功 → 打卡 ✅；資料庫停掉、備份失敗 → **沒打卡** ✅；憑證 OK → 打卡 ✅；憑證不 OK → 沒打卡 ✅；沒有 `~/.healthchecks` → 照常做、不打卡 ✅ |
+
+資料來源：[Healthchecks.io 價格](https://healthchecks.io/pricing)、[Healthchecks.io 常見問題](https://healthchecks.io/faq)、[UptimeRobot：憑證監控是付費功能](https://help.uptimerobot.com/en/articles/11358746-ssl-certificate-expiration-and-errors)、[UptimeRobot 使用條款](https://uptimerobot.com/terms)、[OpenSSL x509（-checkend）](https://docs.openssl.org/3.0/man1/openssl-x509/)
+
+### 1. 學到的觀念
+
+#### 兩種監控：「從外面敲門」和「做完了打卡」
+
+| | UptimeRobot | Healthchecks.io |
+|---|---|---|
+| 怎麼運作 | 它**主動**每 5 分鐘連你的網站，連不上就寄信 | 它**等你**來打卡；超過時間沒打卡，就寄信 |
+| 適合 | 網站有沒有活著 | 每天要做一次的事：備份、檢查憑證 |
+| 像什麼 | 巡邏的保全，每 5 分鐘敲一次門 | 員工打卡機：今天沒打卡，主管就會收到通知 |
+
+為什麼備份不能用「敲門」的？因為備份是主機自己在半夜做的，外面看不到。反過來，**做完才打卡**還有一個好處：主機整台掛掉、cron 沒跑、腳本出錯，**全部都是「沒打卡」**，一個檢查就全部抓得到。
+
+#### 我們要監控的 4 件事
+
+| 監控 | 服務 | 抓得到什麼 |
+|---|---|---|
+| `https://travel-scheduler.dev` | UptimeRobot | 主機、Nginx、前端掛了；憑證過期（連不上） |
+| `https://travel-scheduler.dev/api/health` | UptimeRobot | 後端、資料庫、Redis 任何一個掛了 |
+| 備份（每天 UTC 18:00） | Healthchecks.io | 備份失敗、cron 沒跑、主機掛了 |
+| 憑證（每天 UTC 20:00） | Healthchecks.io | 憑證剩不到 20 天：自動更新壞了，或 Nginx 沒讀新的憑證 |
+
+憑證為什麼抓「剩不到 20 天」？certbot 大約剩 30 天時就會換新。正常的話永遠不會低於 30 天；低於 20 天，代表自動更新已經失敗十天了，還有 20 天可以修。
+
+#### 健康檢查（health check）API
+
+業界的習慣：後端開一個專門給監控用的網址，**真的去碰一下**資料庫和 Redis，都通才回 200。放在 `/api` 底下，從外面連的時候，Nginx → 前端 → 後端 → 資料庫、Redis 整條路都會被檢查到。
+
+#### 打卡網址不進 git
+
+打卡網址等於「通行證」：別人拿到，就能一直替你打卡，備份壞了你也不會知道。所以它放在主機的 `~/.healthchecks`（跟 `.env` 一樣，不進 git），兩個腳本都去讀它。
+
+### 2. 實作步驟
+
+#### 步驟 70：改程式【Mac】
+
+**① `backend/main.py`**：最上面的 import 改成：
+
+```python
+from fastapi import Depends, FastAPI
+from sqlalchemy import text
+from sqlalchemy.orm import Session
+
+from core.database import get_db
+from core.redis import redis_client
+from router import auth, destinations, itinerary, legs, search, trips, places, share
+```
+
+最下面原本的 `/health` 整段換成：
+
+```python
+# 給監控（UptimeRobot）用：資料庫、Redis 都連得上，才回 ok。
+# 任何一個連不上就會出錯（500），監控就知道網站有問題。
+# 放在 /api 底下：從外面經過 Nginx → 前端 → 後端，整條路都會被檢查到
+@app.get("/api/health")
+def health(db: Session = Depends(get_db)):
+    db.execute(text("select 1"))
+    redis_client.ping()
+    return {"status": "ok"}
+```
+
+- `text("select 1")`：最簡單的 SQL，只是確認資料庫有回應。
+- `redis_client.ping()`：問 Redis「你在嗎？」，沒回應就丟錯誤。
+- 不用自己寫 `try`：出錯了 FastAPI 會自動回 500，監控要的就是這個。
+
+**② `scripts/backup-db.sh`** 整個換成（多了兩段：讀 `~/.healthchecks`、最後打卡）：
+
+```bash
+#!/usr/bin/env bash
+# 每天備份資料庫：用 pg_dump 匯出成一個檔案，留最近 14 天
+# 主機的 /etc/cron.d/travel-backup 每天叫它一次；成功了去 Healthchecks.io 打卡（第 10 課第 6 段）
+set -euo pipefail
+umask 077  # 備份檔裡有會員資料（包括密碼雜湊），只有自己能讀
+# Healthchecks.io 的打卡網址放在主機的 ~/.healthchecks（不進 git）。沒有這個檔案就不打卡
+if [ -f "$HOME/.healthchecks" ]; then . "$HOME/.healthchecks"; fi
+
+BACKUP_DIR="$HOME/backups/db"
+KEEP_DAYS=14
+
+mkdir -p "$BACKUP_DIR"
+cd "$HOME/travel-scheduler"
+
+# 先寫到 .tmp，成功了才改成正式的名字：失敗時不會留下一個壞掉、看起來卻像備份的檔案
+FILE="$BACKUP_DIR/travel-$(date -u +%Y%m%d-%H%M).dump"
+rm -f "$BACKUP_DIR"/*.tmp
+docker compose -f docker-compose.prod.yml exec -T db \
+  pg_dump -U travel -d travel_scheduler --format=custom > "$FILE.tmp"
+mv "$FILE.tmp" "$FILE"
+
+# 刪掉超過 KEEP_DAYS 天的舊備份
+find "$BACKUP_DIR" -name "travel-*.dump" -mtime +"$KEEP_DAYS" -delete
+
+echo "$(date -u '+%F %T') OK $FILE $(du -h "$FILE" | cut -f1)"
+
+# 告訴 Healthchecks.io「今天的備份做完了」。哪天沒打卡，它就寄信給你
+if [ -n "${HC_BACKUP_URL:-}" ]; then
+  curl -fsS -m 10 --retry 5 -o /dev/null "$HC_BACKUP_URL"
+fi
+```
+
+**③ 新增 `scripts/check-cert.sh`**：
+
+```bash
+#!/usr/bin/env bash
+# 每天檢查網站「正在用」的憑證：還有 MIN_DAYS 天以上，才去 Healthchecks.io 打卡
+# 沒打卡 → Healthchecks.io 寄信。代表自動更新壞了，或 Nginx 沒有重新讀新的憑證
+# 主機的 /etc/cron.d/travel-cert 每天叫它一次（第 10 課第 6 段）
+set -euo pipefail
+# Healthchecks.io 的打卡網址放在主機的 ~/.healthchecks（不進 git）。沒有這個檔案就不打卡
+if [ -f "$HOME/.healthchecks" ]; then . "$HOME/.healthchecks"; fi
+
+DOMAIN="travel-scheduler.dev"
+MIN_DAYS="${MIN_DAYS:-20}"
+
+# 像瀏覽器一樣連到網站拿憑證，再問「MIN_DAYS 天後還有效嗎？」（-checkend 的單位是秒）
+if echo | openssl s_client -connect "$DOMAIN:443" -servername "$DOMAIN" 2>/dev/null \
+    | openssl x509 -noout -checkend $((MIN_DAYS * 86400)) >/dev/null; then
+  echo "$(date -u '+%F %T') OK 憑證還有 $MIN_DAYS 天以上"
+  if [ -n "${HC_CERT_URL:-}" ]; then
+    curl -fsS -m 10 --retry 5 -o /dev/null "$HC_CERT_URL"
+  fi
+else
+  echo "$(date -u '+%F %T') 注意：憑證剩不到 $MIN_DAYS 天，或連不上網站"
+  exit 1
+fi
+```
+
+| 寫法 | 意思 |
+|---|---|
+| `. "$HOME/.healthchecks"` | 把那個檔案裡的 `HC_…=網址` 讀進來（`.` 就是「讀進來執行」） |
+| `${HC_BACKUP_URL:-}` | 有設定就是那個網址，沒設定就是空字串（不加 `:-`，`set -u` 會說變數不存在） |
+| `curl -fsS -m 10 --retry 5 -o /dev/null` | 打卡：失敗算錯誤（`-f`）、不印進度、最多等 10 秒、失敗重試 5 次、回應丟掉 |
+| `openssl s_client … \| openssl x509 -checkend 秒數` | 像瀏覽器一樣連到網站、拿到憑證，再問「這麼多秒之後還有效嗎？」 |
+| `MIN_DAYS="${MIN_DAYS:-20}"` | 預設 20 天；測試時可以在前面寫 `MIN_DAYS=100` 臨時改 |
+
+確認後端、commit（`import main` 只抓得到 import 的錯；Mac 上的開發環境有開著的話，再跑 `curl http://localhost:8000/api/health`，函式裡面的打錯字才抓得到）：
+
+```bash
+cd ~/Desktop/travel-scheduler/backend
+uv run python -c "import main; print('OK')"
+cd ~/Desktop/travel-scheduler
+chmod +x scripts/check-cert.sh
+git add backend/main.py scripts/backup-db.sh scripts/check-cert.sh
+git commit -m "第 10 課第 6 段：健康檢查 API、備份和憑證檢查會去 Healthchecks.io 打卡"
+git push
+```
+
+#### 步驟 71：更新主機，試健康檢查【主機】＋【Mac】
+
+【主機】：
+
+```bash
+cd ~/travel-scheduler
+git pull
+docker compose -f docker-compose.prod.yml up -d --build
+```
+
+【Mac】：
+
+```bash
+curl https://travel-scheduler.dev/api/health
+```
+
+印出 `{"status":"ok"}` 就對了。
+
+#### 步驟 72：UptimeRobot【網頁】
+
+1. 到 https://uptimerobot.com 註冊（免費方案），信箱點驗證信。
+2. 「**New monitor**」（新增監控）：
+   - 類型：**HTTP / website monitoring**（HTTP(s)）
+   - URL：`https://travel-scheduler.dev`
+   - 間隔：**5 分鐘**（免費方案只能這樣）
+   - 通知：勾你的 **email**（通常預設就勾了）
+   - →「Create monitor」
+3. 再新增一個，URL 填 `https://travel-scheduler.dev/api/health`，其他一樣。
+4. 幾分鐘後，兩個都是綠色的 **Up**。
+
+#### 步驟 73：Healthchecks.io【網頁】
+
+1. 到 https://healthchecks.io 註冊（免費的 Hobbyist），用 email 登入。
+2. 「**Add Check**」（新增檢查）：
+   - 名字：`travel-backup`
+   - Schedule（排程）：**Simple**；**Period**（多久打一次卡）**1 day**；**Grace**（寬限時間）**1 hour**
+   - → 存檔
+3. 再新增一個 `travel-cert`，排程一樣（1 day、1 hour）。
+4. 點進每個檢查，會看到它的 **Ping URL**：`https://hc-ping.com/` 後面接一長串。先複製下來，下一步要用。**不要**貼到 git 或聊天。
+5. 通知：左上角「Integrations」（整合），email 預設就開著，寄到你註冊的信箱。
+
+#### 步驟 74：主機上設定打卡網址、加憑證檢查的排程【主機】
+
+```bash
+nano ~/.healthchecks
+```
+
+打兩行（網址換成步驟 73 複製的）：
+
+```
+HC_BACKUP_URL=https://hc-ping.com/travel-backup那一長串
+HC_CERT_URL=https://hc-ping.com/travel-cert那一長串
+```
+
+`Ctrl + O`、Enter、`Ctrl + X`。然後：
+
+```bash
+chmod 600 ~/.healthchecks
+mkdir -p ~/logs
+```
+
+加每天檢查憑證的排程（整段一起貼，到 `EOF`）：
+
+```bash
+sudo tee /etc/cron.d/travel-cert <<'EOF'
+0 20 * * * ubuntu /home/ubuntu/travel-scheduler/scripts/check-cert.sh >> /home/ubuntu/logs/cert.log 2>&1
+EOF
+```
+
+UTC 20:00 = 台灣 04:00。備份的排程（`/etc/cron.d/travel-backup`）**不用改**：腳本自己會去讀 `~/.healthchecks`。
+
+先手動各跑一次，讓 Healthchecks.io 收到第一次打卡：
+
+```bash
+cd ~/travel-scheduler
+./scripts/backup-db.sh
+./scripts/check-cert.sh
+```
+
+兩行都印出 `OK`；到 Healthchecks.io 看，`travel-backup`、`travel-cert` 都從灰色變成綠色的 **up**。
+
+#### 步驟 75（選做）：演練一次「網站掛了」【主機】
+
+把後端停掉，看會不會收到信：
+
+```bash
+cd ~/travel-scheduler
+docker compose -f docker-compose.prod.yml stop backend
+```
+
+等 5～10 分鐘：UptimeRobot 寄信說 `…/api/health` **Down**（首頁還是 Up：前端、Nginx 沒停）。收到後馬上開回來：
+
+```bash
+docker compose -f docker-compose.prod.yml start backend
+```
+
+再過幾分鐘，會收到 **Up** 的信。（這段時間網站的登入、搜尋都不能用。）
+
+#### 步驟 76：回報給我
+
+1. 步驟 71：`curl` 的結果。
+2. 步驟 72：UptimeRobot 兩個監控是不是都 Up。
+3. 步驟 74：手動跑兩個腳本印出的結果；Healthchecks.io 兩個檢查是不是都 up。
+4. 步驟 75（有做的話）：有沒有收到 Down、Up 的信。
+
+明天之後：`tail ~/backups/backup.log`、`tail ~/logs/cert.log` 各有一行 `OK`；Healthchecks.io 兩個檢查都還是綠的。
+
+### 3. 這一段結束後
+
+```
+travel-scheduler 專案
+├── backend/main.py           ← 改：/health 換成 /api/health（會檢查資料庫、Redis）
+└── scripts/
+    ├── backup-db.sh          ← 改：讀 ~/.healthchecks，成功了去打卡
+    └── check-cert.sh         ← 新增：憑證剩 20 天以上才打卡
+
+Lightsail 主機
+├── ~/.healthchecks           ← 新增：兩個打卡網址（不進 git）
+├── ~/logs/cert.log           ← 每天一行
+└── /etc/cron.d/travel-cert   ← 新增：每天 UTC 20:00（台灣 04:00）
+
+UptimeRobot：首頁、/api/health，每 5 分鐘
+Healthchecks.io：travel-backup、travel-cert，每天要打卡，晚 1 小時就寄信
+```
+
+### 4. 跟原專案對照
+
+| 項目 | 原專案 | 我們 |
+|---|---|---|
+| 健康檢查 | `/health`：對資料庫 `SELECT 1`，3 秒逾時就回 503；Nginx 把 `/health` 直接轉給後端；給 **Docker 的 healthcheck** 用（不健康就自動重啟容器） | `/api/health`：碰資料庫和 Redis；經過 Nginx → 前端 → 後端整條路；給**外面的監控**用（不健康就寄信給你） |
+| 外部監控 | 沒有看到 | UptimeRobot（網站）＋ Healthchecks.io（備份、憑證） |
+
+### 5. 常見踩雷
+
+| 症狀 | 原因 | 解法 |
+|---|---|---|
+| `curl …/api/health` 拿到一整頁 HTML（404） | 主機還沒 `git pull`、`up -d --build`，還是舊的 `/health` | 步驟 71 |
+| `curl …/api/health` 回 `Internal Server Error`，後端記錄最後是 `AttributeError: 'Redis' object has no attribute 'pint'. Did you mean: 'ping'?`（2026-12-05 遇到） | 打錯字。`import main` 只檢查得到 import 那幾行；函式**裡面**的打錯字，要真的跑到那一行才會出錯 | 改成 `ping()`，commit、push，主機 `git pull`、`up -d --build`。看錯誤：`docker compose -f docker-compose.prod.yml logs --tail 30 backend`，最後一行最重要 |
+| 手動跑腳本印出 `OK`，但 Healthchecks.io 還是灰色 | `~/.healthchecks` 網址打錯、`=` 前後有空白，或兩行的網址貼反了 | `cat ~/.healthchecks` 對照 Healthchecks.io 上的 Ping URL |
+| `curl: (22) The requested URL returned error: 404` | 打卡網址不對（少了一段、多了空白） | 同上 |
+| Healthchecks.io 寄信說 `travel-backup` is **down** | 備份那天失敗了，或主機掛了 | `tail ~/backups/backup.log` 看最後幾行；`docker compose -f docker-compose.prod.yml ps -a` |
+| Healthchecks.io 寄信說 `travel-cert` is **down** | 憑證剩不到 20 天（自動更新壞了），或那天連不上網站 | `sudo certbot certificates`；`sudo certbot renew` 看錯誤訊息（第 5 段下的常見踩雷） |
+| UptimeRobot 一直 Down，但瀏覽器打得開 | URL 打錯（例如少了 `https://`） | 編輯監控對照步驟 72 |
+
+### 📌 這一段的 3 個重點
+
+1. **敲門 vs 打卡**：網站有沒有活著用「從外面敲門」；每天要做的事用「做完才打卡」，沒打卡就寄信。
+2. **健康檢查 API 要真的碰資料庫、Redis**，而且放在整條路的最後面，一次檢查整條路。
+3. **打卡網址也是祕密**：放主機的 `~/.healthchecks`，不進 git。
+
+### 6. 小測驗
+
+（提示：每題都可以用「如果不這樣做，會發生什麼壞事？」來想。）
+
+1. 為什麼備份要用「打卡」，不用 UptimeRobot 去檢查？
+2. 如果健康檢查只回 `{"status":"ok"}`，不碰資料庫，會漏掉什麼？
+3. 憑證檢查為什麼要連到網站去拿憑證，而不是看 `sudo certbot certificates`？
+4. 打卡網址放進公開的 GitHub，會有什麼問題？
+
+<details>
+<summary>點開看解答</summary>
+
+1. 備份是主機自己在半夜做的，外面看不到。打卡的好處是：腳本出錯、cron 沒跑、主機整台掛了，結果都是「沒打卡」，一個檢查全部抓得到。
+2. 資料庫或 Redis 掛了，後端本身還活著，就會一直回 ok；可是登入、搜尋、行程全部都壞了，你卻不會收到信。
+3. `certbot certificates` 看的是硬碟上的檔案。如果新的憑證已經拿到了，但 Nginx 沒有重新讀（deploy hook 壞了），硬碟上是新的、網站給的還是舊的。連到網站去拿，檢查的才是使用者真的看到的那張。
+4. 任何人都能一直去打卡。哪天備份真的壞了，因為有人在打卡，Healthchecks.io 不會寄信，你就不知道。
+
+</details>
+
+#### 你的實作紀錄（2026-12-05）
+
+- 步驟 70、71：第一次部署後 `/api/health` 回 `Internal Server Error`：後端記錄是 `redis_client.pint()`（`ping` 打錯字）。`import main` 抓不到函式裡面的打錯字。改好重新部署 → `{"status":"ok"}` ✅
+- 步驟 72：UptimeRobot 兩個監控（首頁、`/api/health`）✅
+- 步驟 73、74：第一次 `~/.healthchecks` 沒存到（主機、Mac 上都找不到），腳本照常跑完、印出 `OK`，但沒有打卡。重做之後：`-rw-------`、兩行 `HC_BACKUP_URL`、`HC_CERT_URL`，網址格式都對；Healthchecks.io 的 `travel-backup`、`travel-cert` 都是綠色 ✅
+- `/etc/cron.d/travel-cert`、`~/logs` 都對 ✅
+- 還沒做：步驟 75 演練（選做）；第 6 段（1）的步驟 68 還原演練。明天看 `backup.log`、`cert.log`、第一張自動快照。
+
+## 第 6 段（3）：程式補強
+
+### 開始前查到的、測過的（2026-12-05）
+
+| 問題 | 結果 |
+|---|---|
+| 照片、交通時間的結果，可以存在我們這邊（快取）嗎？ | **不行**。Google 的服務條款裡，**明確寫可以存的只有 place ID**；照片、路線的時間和距離都沒寫可以存，所以不存（第 9 課的照片也是這樣決定的） |
+| 那要怎麼保護？ | ① 每個 IP 限制速度（Nginx 的 `limit_req`）；② Google 出錯時有備案（交通時間改用直線估算） |
+| AI 失敗退還次數（用臨時的 Redis 直接跑程式測） | 失敗 → 自己的、全站的次數都還回去（1→0、3→2）✅；成功 → 不還 ✅；舊的叫法（沒傳鑰匙）照樣能跑 ✅ |
+| 順便發現的小漏洞 | **全站**用完、沒派 AI 的時候，剛剛扣的**自己的**那一次沒還回去。一起修，測過 ✅ |
+| 交通時間：Google 出錯（例如 429 額度用完） | 原本回 502、畫面那一段壞掉；改成直線估算 → `estimated: True`，前端本來就會顯示「（直線估算）」✅ |
+| Nginx 限速（在 Mac 上用假前端測） | 連打 80 次交通時間：前 62 次通過（60 次額度＋過程中補的 2 次），後面 18 次回 **429** ✅；照片、打字找地點**共用**同一個額度 ✅；首頁、`/api/health`、景點清單各打 60 次都不受影響 ✅；等 3 秒又補回來 ✅；`proxy_set_header` 搬到 location 外面，前端照樣收到 `X-Forwarded-Proto: https` ✅ |
+| burst 要多大？ | 一開始用 40：編輯頁一打開（景點池 30 張小圖＋10 段交通時間）就用掉 40，正常的人也可能被擋。改成 **60** |
+| 429 時前端顯示什麼？ | Nginx 回的是一頁 HTML，前端原本只會顯示「後端回應 429」。改成「操作太頻繁了，請等一下再試」 |
+| `X-Powered-By: Next.js` | Next.js 16.4.6 的設定有 `poweredByHeader`（預設 `true`），設成 `false` 就不送 |
+| 前端改完 | `tsc`、`eslint` 都通過 |
+
+資料來源：[Google Maps Platform 服務專屬條款（快取）](https://cloud.google.com/maps-platform/terms/maps-service-terms)、[Nginx：limit_req](https://nginx.org/en/docs/http/ngx_http_limit_req_module.html)、[Next.js：poweredByHeader](https://nextjs.org/docs/app/api-reference/config/next-config-js/poweredByHeader)
+
+### 1. 學到的觀念
+
+#### 失敗的話，把扣掉的還回去
+
+派 AI 之前先扣次數（不然同一個人同時按很多次，就會超過上限）。但如果 AI 失敗了，使用者什麼都沒拿到，次數卻被扣了，很不公平。所以：
+
+```
+/api/search：扣自己的、扣全站的 → 把「兩個次數的名字」交給 worker
+worker：     失敗了 → 兩個都 decr（減 1）還回去
+```
+
+`decr` 是 Redis 的「減 1」，跟 `incr`（加 1）相反。
+
+#### 速度限制（rate limiting）：水桶和水龍頭
+
+Nginx 的 `limit_req` 用的是**漏水桶**的想法（面試很常問）：
+
+```
+每個 IP 一個水桶，最多裝 60 個代幣（burst=60）
+水龍頭每秒補 1 個代幣（rate=60r/m）
+每個請求拿走 1 個代幣；拿不到 → 429
+```
+
+| 設定 | 意思 |
+|---|---|
+| `limit_req_zone $binary_remote_addr zone=google:10m rate=60r/m;` | 用「IP」分水桶，記在叫 `google` 的區域（10 MB），每分鐘補 60 個 |
+| `limit_req zone=google burst=60 nodelay;` | 這個 location 用 `google` 的水桶；最多先拿 60 個；`nodelay`：還有代幣就馬上放行，不要排隊慢慢放 |
+| `limit_req_status 429;` | 拿不到的回 429（Too Many Requests）。預設是 503，看起來像網站壞了 |
+
+**它擋得住什麼、擋不住什麼**
+
+- 擋得住：**一個人或一支程式**狂打（例如有人寫迴圈一直查交通時間）。
+- 擋不住：很多 IP 一起來。那時真正封頂的還是 Google 每天的配額（第 2 段下）。
+
+所以這是「多一層」，不是唯一的一層。
+
+#### Google 不能用的時候，要有備案
+
+交通時間本來就有直線估算的備案（Google 找不到路線時用）。現在 Google **出錯**（額度用完、暫時故障、網路斷了）也走備案：使用者看到的是「大約 25 分鐘（直線估算）」，而不是一行紅字。這叫 **graceful degradation**（優雅降級）：外面的服務壞了，功能變差一點，但不會整個壞掉。
+
+#### 錯誤訊息是給使用者看的
+
+「請確認後端（uvicorn）有在跑」是開發時給自己看的。網站上線之後，看到的是訪客和面試官：錯誤訊息要說**使用者能做什麼**（例如「請稍後再試」），不要講內部的東西。
+
+### 2. 實作步驟
+
+#### 步驟 77：後端【Mac】
+
+**① `backend/router/search.py`**，`today = …` 那一行下面，先把兩個次數的名字存起來，後面都用它：
+
+```python
+    today = datetime.now(TAIPEI).date().isoformat()  # 例如 2026-11-29
+    user_key = f"ai_quota:user:{user.id}:{today}"
+    site_key = f"ai_quota:site:{today}"
+    # 先算自己的、再算全站的：自己的用完了，就不會再吃掉全站的額度
+    if not use_quota(user_key, USER_DAILY_LIMIT):
+```
+
+全站的那一段：
+
+```python
+    if not use_quota(site_key, SITE_DAILY_LIMIT):
+        redis_client.decr(user_key)  # 全站用完了、沒派 AI：剛剛扣的自己的那一次還回去
+        return {
+```
+
+派 AI 的那一行：
+
+```python
+    # 把兩個次數的鑰匙也交給 worker：失敗的話，它會把次數還回去
+    task = ingest_location_task.delay(location, [user_key, site_key])
+```
+
+**② `backend/worker/tasks.py`**：
+
+```python
+def ingest_location_task(self, location: str, quota_keys: list[str] | None = None) -> int:
+```
+
+`except Exception as e:` 下面、`redis_client.publish(` 上面加：
+
+```python
+        # 失敗了不算次數：把派 AI 時扣掉的次數（自己的、全站的）還回去
+        for key in quota_keys or []:
+            redis_client.decr(key)
+```
+
+- `quota_keys: list[str] | None = None`：沒傳的時候是 `None`。部署時如果還有舊的工作在排隊（沒傳鑰匙），也不會出錯。
+- `quota_keys or []`：`None` 的話就當成空的清單，迴圈一次都不跑。
+
+**③ `backend/services/legs.py`** 的 `estimate_leg` 換成：
+
+```python
+def estimate_leg(a_lat: float, a_lng: float, b_lat: float, b_lng: float, mode: str) -> dict:
+    """一段路要多久：先問 Google。Google 找不到路線、或 Google 出錯（例如今天的額度用完），就用直線估算"""
+    try:
+        route = google_route(a_lat, a_lng, b_lat, b_lng, mode)
+    except requests.RequestException as e:
+        print(f"⚠️ Google 路線查詢失敗，改用直線估算：{e}")
+        route = None
+    if route is None:
+        return straight_estimate(a_lat, a_lng, b_lat, b_lng, mode)
+    return route
+```
+
+**④ `backend/router/legs.py`**：錯誤已經在 ③ 處理掉了，這裡的 `try` 拿掉。最上面兩行 import 改成：
+
+```python
+from fastapi import APIRouter, Query
+```
+
+函式最後的 `try … except` 整段換成：
+
+```python
+    # Google 出錯時 estimate_leg 自己會改用直線估算，這裡不用再接錯誤
+    return estimate_leg(from_lat, from_lng, to_lat, to_lng, mode)
+```
+
+（`import requests`、`HTTPException` 用不到了，一起刪掉。）
+
+#### 步驟 78：前端【Mac】
+
+**① `frontend/app/page.tsx`** 兩句錯誤訊息：
+
+| 原本 | 改成 |
+|---|---|
+| `搜尋失敗：請確認後端（uvicorn）有在跑` | `搜尋失敗，請稍後再試` |
+| `AI 找景點失敗了，請重新整理頁面後再搜一次` | `AI 找景點失敗了（這次不算次數），請重新整理頁面後再搜一次` |
+
+**② `frontend/app/lib/api.ts`** 的 `apiFetch`，`if (!res.ok) {` 下面第一件事：
+
+```ts
+    // 429：Nginx 說「太快了」（用到 Google 額度的 API 有限制速度）。它回的是一頁 HTML，沒有 detail
+    if (res.status === 429) {
+      throw new Error("操作太頻繁了，請等一下再試");
+    }
+```
+
+**③ `frontend/next.config.ts`**，`output: "standalone",` 下面：
+
+```ts
+  // 回應裡不要有「X-Powered-By: Next.js」：少告訴別人我們用什麼（跟 Nginx 不顯示版本號一樣）
+  poweredByHeader: false,
+```
+
+#### 步驟 79：Nginx 限速【Mac】
+
+`nginx/default.conf`：
+
+**① 最上面**（`ssl_session_tickets off;` 下面）加：
+
+```nginx
+# 會用到 Google 額度的 API：每個 IP 每分鐘最多 60 次（平均 1 秒 1 次）
+# zone=google:10m：用 10 MB 的記憶體記「每個 IP 用了多少」（大約可以記 16 萬個 IP）
+limit_req_zone $binary_remote_addr zone=google:10m rate=60r/m;
+# 超過的回 429（Too Many Requests），預設是 503，看起來像網站壞了
+limit_req_status 429;
+```
+
+**② 443 真正的網站那個 `server`**，原本的 `location / { … }` 整段換成：
+
+```nginx
+    # 下面這幾行寫在 location 外面，兩個 location 都適用
+    proxy_http_version 1.1;
+    # 把「原本連進來的是誰、用哪個網址」告訴後面的前端
+    proxy_set_header Host $host;
+    proxy_set_header X-Real-IP $remote_addr;
+    proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+    proxy_set_header X-Forwarded-Proto $scheme;
+
+    # 交通時間、打字找地點、景點照片：每次都會用到 Google 的額度，限制速度
+    # burst=60 nodelay：一次湧進來的 60 個馬上放行（例如編輯頁：30 張小圖＋10 段交通時間），之後每秒補 1 個
+    location ~ ^/api/(legs/|places/|destinations/[0-9]+/photo) {
+        limit_req zone=google burst=60 nodelay;
+        proxy_pass $frontend;
+    }
+
+    location / {
+        proxy_pass $frontend;
+    }
+```
+
+| 寫法 | 意思 |
+|---|---|
+| `location ~ ^/api/(…)` | `~`：後面是**正規表示式**。`^`：網址從這裡開始；`(a\|b\|c)`：三個其中一個；`[0-9]+`：一個以上的數字（景點編號） |
+| 為什麼 `proxy_set_header` 搬到外面 | 兩個 location 都要；寫在 `server` 這一層，裡面的 location 會**繼承** |
+| Nginx 選哪個 location | 正規表示式的（`~`）比 `location /` 優先：符合的就用限速那個，其他的都走 `location /` |
+
+#### 步驟 80：檢查、commit、部署【Mac】＋【主機】
+
+【Mac】：
+
+```bash
+cd ~/Desktop/travel-scheduler/backend
+uv run python -c "import main, worker.tasks; print('OK')"
+cd ../frontend
+npx tsc --noEmit
+npx eslint app/page.tsx app/lib/api.ts next.config.ts
+cd ..
+git add backend frontend nginx
+git commit -m "第 10 課第 6 段：AI 失敗退還次數、交通時間的備案、Nginx 限速、錯誤訊息"
+git push
+```
+
+`tsc`、`eslint` 沒有印任何東西，就是通過。
+
+【主機】：
+
+```bash
+cd ~/travel-scheduler
+git pull
+docker compose -f docker-compose.prod.yml up -d --build
+docker compose -f docker-compose.prod.yml exec nginx nginx -t
+docker compose -f docker-compose.prod.yml exec nginx nginx -s reload
+```
+
+- `up -d --build`：後端、前端重建（前端要幾分鐘）。
+- 這次 **Compose 檔沒改**，Nginx 容器不會換新的，**新的設定不會自己生效**：要 `nginx -t` 檢查、再 `nginx -s reload` 叫它重新讀（第 5 段下的常見踩雷）。
+
+#### 步驟 81：從外面測【Mac】
+
+```bash
+curl -sI https://travel-scheduler.dev | grep -i -E "^HTTP|powered"
+seq 1 100 | xargs -P 20 -I{} curl -s -o /dev/null -w "%{http_code}\n" https://travel-scheduler.dev/api/destinations/999999/photo | sort | uniq -c
+```
+
+| 指令 | 應該看到 |
+|---|---|
+| 第一行 | 只有 `HTTP/2 200`，**沒有** `x-powered-by` |
+| 第二行 | 大約 `60 多個 404`、`30 多個 429`：通過的是 404（找不到 999999 號景點，**不會用到 Google 的額度**），其他被限速 |
+
+第二行為什麼要「同時送」（`xargs -P 20`：20 個一起送）？從台灣連到東京，一次 `curl` 大約 0.3 秒。一個一個送的話，70 次要 20 秒，水桶這段時間又補回 20 個，60＋20 > 70，就全部放行、看不到 429（2026-12-07 第一次測就是這樣）。
+
+用一個不存在的景點測，是故意的：限速照樣算，但後端找不到景點就直接回 404，不會真的去問 Google。測完等 1 分鐘，水桶就補滿了。
+
+瀏覽器（用 `https://travel-scheduler.dev`）：編輯頁照常顯示交通時間、照片。
+
+#### 步驟 82：回報給我
+
+1. 步驟 80：`nginx -t` 的結果。
+2. 步驟 81：兩行的結果。
+3. 瀏覽器：編輯頁、搜尋有沒有正常。
+
+### 3. 這一段結束後
+
+```
+travel-scheduler 專案
+├── backend/router/search.py    ← 改：次數的名字交給 worker；全站用完時退還自己的
+├── backend/worker/tasks.py     ← 改：失敗了把次數還回去
+├── backend/services/legs.py    ← 改：Google 出錯也改用直線估算
+├── backend/router/legs.py      ← 改：不用再接錯誤
+├── frontend/app/page.tsx       ← 改：兩句錯誤訊息
+├── frontend/app/lib/api.ts     ← 改：429 顯示「操作太頻繁了」
+├── frontend/next.config.ts     ← 改：poweredByHeader: false
+└── nginx/default.conf          ← 改：交通時間、找地點、照片每個 IP 限速
+```
+
+### 4. 跟原專案對照
+
+| 項目 | 原專案 | 我們 |
+|---|---|---|
+| 速度限制 | 沒有（Nginx、後端都沒有找到） | Nginx `limit_req`：用到 Google 額度的 API，每個 IP 每分鐘 60 次 |
+| AI 的次數上限 | 沒有每人每天的上限 | 每人每天 3 次、全站 5 次；失敗時退還 |
+| AI 失敗時 | 工作放在 AWS SQS（訊息佇列）：暫時性的錯誤會退回佇列**自動重試**，超過次數放進 DLQ（死信佇列） | 不自動重試整個工作（搜尋、Gemini 那幾步自己會重試，第 4 段下）；退還次數，讓使用者自己再按一次 |
+
+### 5. 常見踩雷
+
+| 症狀 | 原因 | 解法 |
+|---|---|---|
+| 步驟 81 第二行全部都是 `404`，沒有 `429` | ① 一個一個送：太慢了，水桶一直在補（看上面的說明）；② Nginx 還在用舊的設定（Compose 沒改，容器沒換） | ① 用步驟 81 的 `xargs -P 20` 同時送；② `docker compose -f docker-compose.prod.yml exec nginx nginx -s reload` |
+| `nginx -t` 說 `"limit_req_zone" directive is not allowed here` | `limit_req_zone` 寫到 `server` 裡面了：它要寫在最上面（`server` 外面） | 對照步驟 79 ① |
+| `nginx -t` 說 `"proxy_pass" directive is not allowed here` | `proxy_pass` 寫到 `location` 外面了 | `proxy_pass` 只能在 `location` 裡；搬到外面的只有 `proxy_http_version`、`proxy_set_header` |
+| 編輯頁交通時間一直顯示「操作太頻繁了」 | 短時間內開了很多頁、或剛做完步驟 81 的測試 | 等 1 分鐘；真的常常遇到，就把 `burst` 調大 |
+| 交通時間全部變成「（直線估算）」 | Google 那邊出錯（例如今天的 Routes 額度用完）：這就是備案在工作 | `docker compose -f docker-compose.prod.yml logs --tail 20 backend` 看 `⚠️ Google 路線查詢失敗` 後面寫什麼 |
+| `curl -sI` 還看得到 `x-powered-by` | 前端沒重建 | 主機 `up -d --build` 跑完了嗎？`ps -a` 看 `frontend` 是不是剛建立的 |
+
+### 📌 這一段的 3 個重點
+
+1. **失敗不算次數**：先扣、失敗了 `decr` 還回去；派 AI 前被擋下來的，也要還。
+2. **速度限制是多一層，不是唯一一層**：漏水桶擋得住一個人狂打；很多人一起來，還是靠 Google 每天的配額封頂。
+3. **外面的服務壞了要有備案**：交通時間改用直線估算；錯誤訊息講使用者能做什麼。
+
+### 6. 小測驗
+
+（提示：每題都可以用「如果不這樣做，會發生什麼壞事？」來想。）
+
+1. 為什麼派 AI **之前**就要扣次數，而不是 AI 成功了才扣？
+2. `burst=60 nodelay` 拿掉 `nodelay` 會怎樣？
+3. 已經有 Google 每天的配額了，為什麼還要 Nginx 限速？
+4. 步驟 81 為什麼用一個不存在的景點（999999）來測？
+
+<details>
+<summary>點開看解答</summary>
+
+1. AI 要跑 30～60 秒。如果成功了才扣，同一個人在這段時間內可以連按很多次，每一次檢查時都還沒扣，就會超過上限。先扣才擋得住；失敗了再還回去。
+2. 超過速度的請求不會馬上放行，而是排隊、照每秒 1 個慢慢放。一頁 30 張照片會一張一張慢慢出來，要等 30 秒。
+3. 配額是全站共用的：一個人寫程式狂打，幾分鐘就能把當天的額度用光，其他人那天就都不能用了。限速讓一個人沒辦法一下子用光；很多人一起來的時候，才輪到配額封頂。
+4. 限速只看網址，不管後端找不找得到；後端找不到景點就直接回 404，不會去問 Google。如果用真的景點測，70 次裡有 60 多次會真的去拿照片，一下子就把當天 32 張的照片額度用光了。
+
+</details>
+
+#### 你的實作紀錄（2026-12-07）
+
+- 步驟 77、78：跟測過的版本一樣。`search.py` 第一個 `use_quota(…)` 還是直接寫字串 `f"ai_quota:user:{user.id}:{today}"`，沒有用上面定義的 `user_key`：結果一樣，下次 commit 可以順手換成 `user_key`。
+- 步驟 79：第一次把新內容貼進了原本的 `location / {` 裡面（location 包 location、多一個 `}`）。`nginx -t` 會過、我用假前端測行為也一樣，但結構跟註解對不上，改成講義的寫法。
+- 步驟 80：commit `e0b6ecf`（8 個檔案），主機重建、`nginx -s reload` ✅
+- 步驟 81：`x-powered-by` 沒了 ✅。限速第一次測是 70 個 `404`、沒有 `429`：一個一個送太慢（20 次花 5.8 秒），水桶一直在補。改成同時送 100 個 → `62 404`、`38 429` ✅
+- 步驟 82：瀏覽器的編輯頁、搜尋都正常 ✅
+
+## 第 6 段（4）：示範資料
+
+### 開始前查到的（2026-12-07）
+
+| 問題 | 結果 |
+|---|---|
+| 主機的資料庫現在有什麼？ | 景點：**大阪 15、首爾 15**；會員 1 個（你）；行程 **0 個**（測試的行程刪掉了） |
+| 一個城市要幾個景點才算「夠了」？ | `ENOUGH = 5`（`router/search.py`）：資料庫有 5 個以上，搜尋時**直接查資料庫**，不用登入、不派 AI、不用 Google 的額度 |
+| 首頁「其他人的路線」最多幾個？ | `EXPLORE_LIMIT = 6`。要同時符合：有分享連結、打開「公開到探索」、至少排了一站 |
+| 哪些畫面會用到照片的額度（每天 32 張）？ | 只有**搜尋結果的卡片**和**編輯頁景點池的小圖**，而且捲到附近才拿（第 9 課做的）。**首頁、探索、分享頁都沒有照片**，面試官看展示的行程不會用到 |
+
+### 1. 學到的觀念
+
+#### 先把熱門城市準備好
+
+沒登入的訪客（例如面試官）搜尋時：
+
+| 資料庫裡這個城市 | 訪客看到 |
+|---|---|
+| 5 個以上 | **馬上**看到景點，可以加進行程、排行程 |
+| 不到 5 個 | 「要登入才能用 AI 找景點」 |
+
+所以先用你的帳號把熱門城市搜一輪，資料庫有了，之後所有人搜這些城市都是**秒出、免登入、不花額度**。像餐廳開門前先備料：客人點熱門的菜，馬上就能上。
+
+每天的限制：你的帳號 3 次、全站 5 次。**每天搜 3 個**，留 2 次給來看的人。
+
+#### 展示的行程用你自己的帳號建
+
+首頁「其他人的路線」是面試官第一眼會看到的。用你的帳號建，只有你能改；如果做成共用的示範帳號，任何人都能刪掉（第 6 段一開始決定的）。
+
+好的展示行程：
+
+- **標題**讓人一看就懂：例如「首爾 3 天 2 夜：第一次去就上手」。
+- 每天 **3～4 站**，順路排（用編輯頁的地圖看）。
+- **不填出發日期**：填了，過一陣子看起來就像過期的行程。
+
+#### 照片額度：之後再決定
+
+每天 32 張是「一定不花錢」的設定（第 2 段下）。一個訪客搜一次城市，大概會看到 10 張左右（捲到才拿），所以**一天大約 3 個訪客之後，照片就會顯示「照片載入失敗」**，隔天下午 3、4 點（台灣時間）恢復。
+
+這是取捨，先不改。等開始投履歷、真的有人在看，再決定要不要調高（例如每天 64 張，最多一個月多花大約 7 美元）。
+
+### 2. 實作步驟
+
+#### 步驟 83：每天搜 3 個熱門城市【瀏覽器】
+
+用你的帳號登入 `https://travel-scheduler.dev`，在首頁搜尋：
+
+| 天 | 城市 |
+|---|---|
+| 第 1 天 | 東京、京都、福岡 |
+| 第 2 天 | 台北、台南、沖繩 |
+| 第 3 天 | 曼谷、香港 |
+
+（想換城市可以，挑你覺得面試官會想搜的。）
+
+每搜一個：
+
+- 等進度跑完，看到景點卡片 ✅。
+- 如果寫「只找到幾個」或之後一直不到 5 個：那個城市會冷卻 1 天，隔天換個寫法再試（例如「沖繩」換成「那霸」）。
+- 失敗的話**不算次數**（第 6 段（3）做的），可以再按一次。
+
+#### 步驟 84：用無痕視窗確認「不登入也搜得到」【瀏覽器】
+
+開一個**無痕視窗**（沒登入），搜剛剛搜過的城市：
+
+- 馬上出現景點卡片 ✅
+- **沒有**出現「要登入才能用 AI」的提示 ✅
+
+#### 步驟 85：建 2～3 個展示行程【瀏覽器】
+
+例如：
+
+| 標題 | 天數 |
+|---|---|
+| 首爾 3 天 2 夜：第一次去就上手 | 3 |
+| 大阪・京都 4 天：吃喝和古蹟一次滿足 | 4 |
+| 東京 3 天：經典景點不走回頭路 | 3 |
+
+每一個行程：
+
+1. 「我的行程」→ 填標題、天數（出發日期**不要填**）→「**建立行程**」。
+2. 回首頁搜尋城市 → 上面「**選一個行程**」選剛剛建的 → 在卡片上按「**加入＋**」，加 8～12 個景點進景點池。
+3. 進編輯頁 → 景點池的每個景點按「**排到第幾天**」→ 每天 3～4 站，用地圖看順不順路，拖拉調整順序。
+4. 上面的分享區 →「**產生分享連結**」→ 打開「**公開到探索**」。
+
+#### 步驟 86：用無痕視窗看首頁【瀏覽器】
+
+無痕視窗打開 `https://travel-scheduler.dev`：
+
+- 最下面「**其他人的路線**」看得到你的行程 ✅
+- 點進去是分享頁，沒登入也看得到每天的行程 ✅
+
+#### 步驟 87：回報給我
+
+1. 每天搜了哪些城市、有沒有失敗的。
+2. 步驟 84、86 是不是都正常。
+3. 搜完之後跟我說，我從主機把每個城市的景點清單拉出來，**一起看有沒有 AI 找錯的**（例如不是景點、在別的城市）。
+
+### 3. 常見踩雷
+
+| 症狀 | 原因 | 解法 |
+|---|---|---|
+| 「公開到探索」打開時說「先產生分享連結，才能公開到探索」 | 還沒按「產生分享連結」 | 先產生連結，再打開 |
+| 「公開到探索」說「登入之後才能公開到探索」 | 這個行程是**沒登入時**建的（匿名行程） | 登入後在「我的行程」重新建一個；或先登入再「認領」這個行程 |
+| 打開了「公開到探索」，首頁還是看不到 | 行程**一站都還沒排**（景點只在景點池，沒有排到某一天） | 至少排一站到某一天 |
+| 搜尋說「你今天的 AI 搜尋用完了」 | 你的帳號今天 3 次用完了 | 明天再搜；剩下的城市排到隔天 |
+| 搜尋說「今天整個網站的 AI 搜尋次數用完了」 | 全站 5 次用完了（可能有別人在用） | 明天再搜 |
+| 搜尋結果的照片顯示「照片載入失敗」 | 今天 32 張的照片額度用完了 | 正常，台灣時間下午 3、4 點之後恢復；不影響加景點、排行程 |
+
+#### 你的實作紀錄（2026-12-07）
+
+- 步驟 83：搜了東京（33）、京都（22）、福岡（19），加上之前的大阪（15）、首爾（15）。台北、台南、沖繩、曼谷、香港之後每天慢慢搜。
+- 我從主機把 104 個景點全部看過一次：都是真的景點、地址也對。福岡有 5 個不在福岡市（太宰府天滿宮在太宰府市；小倉城、旦過市場、門司港、皿倉山在北九州市），都在福岡縣、也都是觀光客常去的，不算錯；排行程時注意距離。
+- 步驟 85、86：展示行程「首爾 3 天 2 夜：第一次去就上手」（3 天、6 站），公開到探索，`/api/explore` 看得到 ✅
+- 第 6 段（5）README：決定移到第 11 課（CI）之後再寫。
