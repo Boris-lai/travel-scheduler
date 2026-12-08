@@ -1,5 +1,5 @@
 # CI：每次 push 到 main、或開 PR，GitHub 就開幾台乾淨的機器，把檢查全部跑一遍
-# 三個工作（job）同時跑：後端、前端、映像檔。全部打勾 ✅ 才算過
+# # 後端、前端兩個檢查同時跑；都過了才建映像檔，push 到 main 時再推到 GHCR（第 2、3 段）
 
 name: CI
 
@@ -107,15 +107,67 @@ jobs:
         env:
           NEXT_TELEMETRY_DISABLED: "1"
 
-  # ---------- 映像檔：兩個 Dockerfile 都建得起來（只建，不上傳） ----------
-  docker:
-    name: 映像檔（docker build）
+
+  # ---------- 映像檔：建好兩個映像檔；push 到 main 時推到 GHCR（第 11 課第 3 段） ----------
+  images:
+    name: 映像檔（建好、推到 GHCR）
     runs-on: ubuntu-latest
     timeout-minutes: 15
+    # 後端、前端的檢查都過了才建：沒過的程式不能變成映像檔、更不能推上去
+    needs: [backend, frontend]
+    # 這個 job 要推映像檔，多給「寫入 packages（GHCR）」的權限
+    permissions:
+      contents: read
+      packages: write
+    # 只有 main 上的程式才推（PR 只建、不推）
+    env:
+      PUSH: ${{ github.event_name != 'pull_request' && github.ref == 'refs/heads/main' }}
 
     steps:
       - uses: actions/checkout@v7
 
-      - run: docker build -t travel-backend ./backend
+      # 前端 build 要地圖金鑰；GitHub Secrets 沒設的話，地圖會壞掉但 build 照樣成功，所以先擋下來
+      - name: 確認地圖金鑰有設定
+        if: env.PUSH == 'true'
+        env:
+          KEY: ${{ secrets.NEXT_PUBLIC_GOOGLE_MAPS_API_KEY }}
+        run: test -n "$KEY" || { echo "::error::GitHub Secrets 裡沒有 NEXT_PUBLIC_GOOGLE_MAPS_API_KEY"; exit 1; }
 
-      - run: docker build -t travel-frontend ./frontend
+      # buildx：Docker 進階的建置工具，才能把建過的步驟存進 GitHub 的快取，下次比較快
+      - uses: docker/setup-buildx-action@v4
+
+      # 登入 GHCR：用 GitHub 每次自動給的通行證（GITHUB_TOKEN），不用自己建密碼
+      - if: env.PUSH == 'true'
+        uses: docker/login-action@v4
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      # 兩個名字（tag）：latest＝最新版（主機平常拉這個）；commit 編號＝每一版都留著，要退回上一版時用
+      # GHCR 的名字要全部小寫，所以寫 boris-lai（不是 Boris-lai）
+      - name: 後端映像檔
+        uses: docker/build-push-action@v7
+        with:
+          context: ./backend
+          push: ${{ env.PUSH == 'true' }}
+          tags: |
+            ghcr.io/boris-lai/travel-backend:latest
+            ghcr.io/boris-lai/travel-backend:${{ github.sha }}
+          cache-from: type=gha,scope=backend
+          cache-to: type=gha,mode=max,scope=backend
+
+      - name: 前端映像檔
+        uses: docker/build-push-action@v7
+        with:
+          context: ./frontend
+          push: ${{ env.PUSH == 'true' }}
+          # 對應 Dockerfile 的 ARG（以前是主機的 .env 給的）
+          build-args: |
+            NEXT_PUBLIC_GOOGLE_MAPS_API_KEY=${{ secrets.NEXT_PUBLIC_GOOGLE_MAPS_API_KEY }}
+            BACKEND_URL=http://backend:8000
+          tags: |
+            ghcr.io/boris-lai/travel-frontend:latest
+            ghcr.io/boris-lai/travel-frontend:${{ github.sha }}
+          cache-from: type=gha,scope=frontend
+          cache-to: type=gha,mode=max,scope=frontend
