@@ -1,0 +1,120 @@
+# CI：每次 push 到 main、或開 PR，GitHub 就開幾台乾淨的機器，把檢查全部跑一遍
+# 三個工作（job）同時跑：後端、前端、映像檔。全部打勾 ✅ 才算過
+
+name: CI
+
+on:
+  push:
+    branches: [main]
+    # 只改講義（docs 資料夾）不用跑：網站的程式沒變
+    paths-ignore:
+      - "docs/**"
+  pull_request:
+    paths-ignore:
+      - "docs/**"
+  # Actions 頁面多一個「Run workflow」按鈕，可以手動跑
+  workflow_dispatch:
+
+# GitHub 給這次執行的通行證，只開「讀程式碼」的權限就夠了（CI 不用改任何東西）
+permissions:
+  contents: read
+
+jobs:
+  # ---------- 後端：ruff 檢查、pytest 測試 ----------
+  backend:
+    name: 後端（ruff、pytest）
+    runs-on: ubuntu-latest
+    # 卡住的話 10 分鐘就停（預設是 6 小時）
+    timeout-minutes: 10
+
+    # 測試要用的資料庫、Redis：GitHub 幫我們開成容器
+    # 帳號、密碼、資料庫名字、port 都跟 Mac 上的一樣，所以 conftest.py 的預設值直接能用
+    services:
+      db:
+        image: postgres:17-alpine
+        env:
+          POSTGRES_USER: travel
+          POSTGRES_PASSWORD: localdev
+          POSTGRES_DB: travel_scheduler_test
+        ports:
+          - 5433:5432
+        # 等資料庫真的能連了，才開始跑下面的步驟
+        options: >-
+          --health-cmd "pg_isready -U travel"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+      redis:
+        image: redis:7-alpine
+        ports:
+          - 6379:6379
+        options: >-
+          --health-cmd "redis-cli ping"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+
+    # 下面的 run 都在 backend 資料夾裡執行
+    defaults:
+      run:
+        working-directory: backend
+
+    steps:
+      # 把程式碼抓到這台機器上
+      - uses: actions/checkout@v7
+
+      # 裝 uv（跟 Mac、Dockerfile 同一版）和 Python 3.13；裝過的套件會存起來，下次比較快
+      - uses: astral-sh/setup-uv@v10
+        with:
+          version: "0.12.2"
+          python-version: "3.13"
+          working-directory: backend
+
+      # 照 uv.lock 裝套件（包含 pytest、ruff 這些開發用的）。--locked：uv.lock 跟 pyproject.toml 對不上就直接失敗
+      - run: uv sync --locked
+
+      - run: uv run ruff check .
+
+      - run: uv run pytest -v
+
+  # ---------- 前端：eslint 檢查、build（build 會順便檢查 TypeScript） ----------
+  frontend:
+    name: 前端（eslint、build）
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+
+    defaults:
+      run:
+        working-directory: frontend
+
+    steps:
+      - uses: actions/checkout@v7
+
+      # 裝 Node 24（跟 Dockerfile 一樣）；npm 下載過的套件會存起來
+      - uses: actions/setup-node@v7
+        with:
+          node-version: "24"
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+
+      # 照 package-lock.json 裝套件（跟 Dockerfile 一樣用 npm ci）
+      - run: npm ci
+
+      - run: npm run lint
+
+      - run: npm run build
+        env:
+          NEXT_TELEMETRY_DISABLED: "1"
+
+  # ---------- 映像檔：兩個 Dockerfile 都建得起來（只建，不上傳） ----------
+  docker:
+    name: 映像檔（docker build）
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+
+    steps:
+      - uses: actions/checkout@v7
+
+      - run: docker build -t travel-backend ./backend
+
+      - run: docker build -t travel-frontend ./frontend
