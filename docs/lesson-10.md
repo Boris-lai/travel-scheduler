@@ -2847,7 +2847,7 @@ travel-scheduler 專案
 
 #### 你的實作紀錄（2026-12-03）
 
-- 步驟 42：主機 clone 到 `0a8a0fe`（跟 Mac 一樣）。
+- 步驟 42：主機 clone 到 `db9115f`（跟 Mac 一樣）。
 - 步驟 43：
   - ① 配額：回報「都已改完」。Places API (New) 頁面上看到的名字是 `SearchTextRequest per day`（原本 75,000）。
   - ② 預算：Cloud Billing 的「預算和上限」裡**一個都沒有**（第 3 課那個不在），照步驟新建。
@@ -3508,7 +3508,7 @@ https://travel-scheduler.dev   ← 網站（http、www、IP 都會轉到這裡�
   - 憑證：Let's Encrypt（`YE1`），兩個名字都在上面，到期 **2027-03-04**（還剩 89 天），金鑰類型 ECDSA（certbot 5 的預設）✅
   - 自動更新：`snap.certbot.renew.timer` 在跑；更新設定是 `webroot`、`/var/www/certbot`，`renew_hook = docker exec travel-prod-nginx-1 nginx -s reload` ✅
   - `COOKIE_SECURE=true`，`backend`、`worker` 已經換成新的容器 ✅
-  - 兩次的 commit：`289fcd4`（驗證路徑）、`1ee9044`（HTTPS）
+  - 兩次的 commit：`edda58a`（驗證路徑）、`9d7b331`（HTTPS）
 - 步驟 60：瀏覽器地圖金鑰加了 `https://travel-scheduler.dev/*`、刪了 IP 那一行 ✅
 - 步驟 61：瀏覽器 ①～⑤ 全部正常（鎖頭、登入、地圖、AI 搜尋、分享頁）✅
 - 步驟 62：計時器下一次 17:28（UTC）；`renew --dry-run --run-deploy-hooks` → `Congratulations, all simulated renewals succeeded` ✅。中間那行 `Hook 'deploy-hook' ran with error output: … signal process started` 不是錯誤：`nginx -s reload` 把「已經送出重新讀取的訊號」這句通知寫在錯誤輸出（stderr），certbot 看到就照抄。
@@ -4434,7 +4434,7 @@ travel-scheduler 專案
 
 - 步驟 77、78：跟測過的版本一樣。`search.py` 第一個 `use_quota(…)` 還是直接寫字串 `f"ai_quota:user:{user.id}:{today}"`，沒有用上面定義的 `user_key`：結果一樣，下次 commit 可以順手換成 `user_key`。
 - 步驟 79：第一次把新內容貼進了原本的 `location / {` 裡面（location 包 location、多一個 `}`）。`nginx -t` 會過、我用假前端測行為也一樣，但結構跟註解對不上，改成講義的寫法。
-- 步驟 80：commit `e0b6ecf`（8 個檔案），主機重建、`nginx -s reload` ✅
+- 步驟 80：commit `ced3a7b`（8 個檔案），主機重建、`nginx -s reload` ✅
 - 步驟 81：`x-powered-by` 沒了 ✅。限速第一次測是 70 個 `404`、沒有 `429`：一個一個送太慢（20 次花 5.8 秒），水桶一直在補。改成同時送 100 個 → `62 404`、`38 429` ✅
 - 步驟 82：瀏覽器的編輯頁、搜尋都正常 ✅
 

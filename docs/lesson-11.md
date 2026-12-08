@@ -687,7 +687,7 @@ Mac 的開發用 PostgreSQL
 | 2026-12-07 | 1～3 | 建好 `travel_scheduler_test`、裝好 pytest／httpx2／ruff。`pyproject.toml` 被整個換掉 → 補回 `[project]`、`[dependency-groups]`（踩雷第 1 列）；`ruff check --fix` 排好 10 個檔案的 import → `All checks passed!` |
 | 2026-12-07～08 | 4～5 | 第一次 `uv run pytest`：`RuntimeError: 測試只能用名字裡有 _test 的資料庫`。原因是 VS Code 的 autopep8 把 import 搬到最上面（踩雷）；加上 `# autopep8: off／on` 之後 **14 passed** |
 | 2026-12-07～08 | 6 | `pint` → `1 failed, 13 passed`；改回 `ping` → `14 passed` |
-| 2026-12-08 | 7 | `.gitignore`、`.dockerignore` 加好；commit `6f53f8c`，已 push |
+| 2026-12-08 | 7 | `.gitignore`、`.dockerignore` 加好；commit `e4bbc91`，已 push |
 
 ---
 
@@ -1355,15 +1355,19 @@ git push
 ```bash
 ssh travel
 cd ~/travel-scheduler
-git pull
+git fetch
+git reset --hard origin/main
 docker compose -f docker-compose.prod.yml pull
 docker compose -f docker-compose.prod.yml up -d
 docker compose -f docker-compose.prod.yml ps --format "table {{.Service}}\t{{.Image}}\t{{.Status}}"
 curl -s https://travel-scheduler.dev/api/health
 ```
 
+> **這一次用 `git fetch` ＋ `git reset --hard origin/main`，不用 `git pull`**：2026-12-08 改寫過一次 GitHub 上的歷史（把第 9 課兩個舊 commit 裡的 `Co-Authored-By` 那一行拿掉），commit 編號全部換了，主機上的歷史對不上，`git pull` 會失敗。`reset --hard` 是「直接變成跟 GitHub 一模一樣」：只動 git 管的檔案，`.env`、`backend/.env.prod` 這些不在 git 裡的不受影響（主機上沒有改過的檔案，事先查過）。以後照常 `git pull`。
+
 | 指令 | 應該看到 |
 |---|---|
+| `git reset --hard origin/main` | `HEAD is now at …`，後面是最新的 commit 訊息 |
 | `pull` | `backend`、`frontend` 那幾個在下載（`Pulled`）。**沒有要你登入**，代表步驟 18 的公開成功了 |
 | `up -d` | `migrate`、`backend`、`worker`、`frontend` 被換掉（`Recreated`、`Started`） |
 | `ps` | `backend`、`worker`、`frontend` 的映像檔是 `ghcr.io/boris-lai/…:latest`，狀態 `Up` |
@@ -1378,7 +1382,7 @@ git checkout ORIG_HEAD -- docker-compose.prod.yml
 docker compose -f docker-compose.prod.yml up -d
 ```
 
-`ORIG_HEAD` 是 `git pull` 之前的那一版。修好之後，用 `git checkout HEAD -- docker-compose.prod.yml` 換回新的。
+`ORIG_HEAD` 是 `git reset`（或 `git pull`）之前的那一版。修好之後，用 `git checkout HEAD -- docker-compose.prod.yml` 換回新的。
 
 #### 步驟 21：清掉用不到的東西【主機】
 
@@ -1470,6 +1474,7 @@ Lightsail 主機：不再自己建映像檔
 | 「確認地圖金鑰有設定」❌：`GitHub Secrets 裡沒有 NEXT_PUBLIC_GOOGLE_MAPS_API_KEY` | 步驟 15 沒存，或名字打錯 | 照步驟 15 再設一次，Actions 頁面按 **Re-run all jobs**（程式沒變，這時候 Re-run 是對的） |
 | 推映像檔時 `denied: permission_denied: write_package` 或 `installation not allowed` | job 少了 `permissions: packages: write` | 對照步驟 16 ② |
 | `repository name must be lowercase` | 名字寫成 `Boris-lai` | GHCR 的名字全部小寫：`boris-lai` |
+| 主機 `git pull` 說 `divergent branches` 或 `fatal: Need to specify how to reconcile` | GitHub 上的歷史被改寫過（2026-12-08 那一次），主機的歷史對不上 | 主機上沒改過檔案的話：`git fetch`、`git reset --hard origin/main` |
 | 主機 `pull` 說 `unauthorized` 或 `denied` | 映像檔還是私人的 | 步驟 18 |
 | 主機 `up -d` 說 `pull access denied for travel-backend` | 主機上的 compose 還是舊的（沒 `git pull`） | 先 `git pull` |
 | 主機 `pull` 完，網站還是舊的 | Actions 還沒跑完、映像檔還沒推上去；或推的是 PR（PR 不推） | 等 Actions 全部 ✅，再 `pull`、`up -d` |
