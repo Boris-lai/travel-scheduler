@@ -1,6 +1,6 @@
 # 第 11 課：CI/CD（GitHub Actions）
 
-> **狀態**：第 1 段（在 Mac 上寫測試、ruff）✅ ／ 第 2 段（CI）✅ ／ 第 3、4 段：待決定
+> **狀態**：第 1 段（在 Mac 上寫測試、ruff）✅ ／ 第 2 段（CI）✅ ／ 第 3 段（GHCR）⏳ ／ 第 4 段（CD）
 > **日期**：2026-12-07 ～
 
 ---
@@ -17,8 +17,8 @@
 |---|---|
 | 1 | 在 Mac 上先寫測試：pytest（14 個測試）、ruff（檢查程式寫法） |
 | **2** | CI：每次 push，GitHub 自動跑 ruff、pytest、前端的 eslint 和 build（含型別檢查）、兩個 Dockerfile；README 放徽章 |
-| （3） | （之後再決定）在 GitHub 上建映像檔，推到 GHCR |
-| （4） | （之後再決定）CD：push 到 `main` 就自動部署 |
+| **3** | 在 GitHub 上建映像檔，推到 GHCR；主機改成只下載（2026-12-08 決定做） |
+| 4 | CD：push 到 `main` 就自動部署（2026-12-08 決定做） |
 
 ---
 
@@ -1088,3 +1088,415 @@ travel-scheduler 專案
 | 2026-12-08 | 11 | 前端 ✅、映像檔 ✅、後端 ❌：`setup-uv@v10` 找不到（我寫錯了版本標籤）→ 改成 `v10.4.2` → **三個都 ✅**（前端 31 秒、後端 45 秒、映像檔 1 分 35 秒；`14 passed`）。只改講義的 commit 沒有跑 CI（`paths-ignore` 有效） |
 | 2026-12-08 | 12 | README 加徽章，CI ✅ |
 | 2026-12-08 | 13 | PR #1：後端 ❌ `AttributeError: 'Redis' object has no attribute 'pint'`，前端、映像檔 ✅（打錯字一樣建得起來）。修好的 commit 沒有跑到 CI：按的是 Re-run（重跑舊的 commit），PR 又先關掉了（踩雷）。PR 已關閉、分支已刪；`git commit -am` 把講義一起帶進 PR，已補回 |
+
+---
+
+## 第 3 段：在 GitHub 上建映像檔，推到 GHCR
+
+### 開始前查到的、測過的（2026-12-08）
+
+| 項目 | 結果 |
+|---|---|
+| 主機的 CPU | `x86_64`，跟 GitHub 的機器（`ubuntu-latest`，x64）同一種：在 GitHub 建的映像檔，主機直接能用，不用另外指定平台 |
+| GitHub 的機器 | 公開 repo 用的 `ubuntu-latest`：**4 核心、16 GB 記憶體**，免費、不限次數。主機只有 2 GB |
+| 主機的硬碟 | 58 GB 用了 7.9 GB；以前在主機上建映像檔留下的快取有 1.8 GB，改成下載之後可以清掉 |
+| 要用的 action | `docker/setup-buildx-action` v4、`docker/login-action` v4、`docker/build-push-action` v7。這次**先確認過都有 `v4`、`v7` 這種大版本的標籤**（第 2 段 setup-uv 的教訓），也都用 Node 24 |
+| GHCR 的規則 | 第一次推上去預設是**私人**的；改成公開之後**改不回私人**；公開的映像檔不用登入就能下載。用 GitHub 自動給的通行證（`GITHUB_TOKEN`）推的，會自動連到這個 repo |
+| 映像檔裡有沒有秘密 | **沒有**：GitHub 抓下來的程式本來就沒有 `.env`（被 `.gitignore` 擋著），兩個 `.dockerignore` 也都擋了 `.env*`。前端映像檔裡有**瀏覽器用的地圖金鑰**，但它本來就寫在網站的 JavaScript 裡、誰都看得到，靠「只准 travel-scheduler.dev 用」和每日配額保護（第 10 課） |
+| Mac 和主機的瀏覽器金鑰 | 一樣（只比對了雜湊值，沒有印出金鑰） |
+| 新的 `ci.yml` | actionlint 檢查沒有問題 |
+| 新的 `docker-compose.prod.yml` | `docker compose config` 檢查沒有問題；`IMAGE_TAG` 沒設的時候用 `latest`，設了就換成那一版 |
+| **沒辦法先測的** | 真的推到你的 GHCR、主機真的下載：一定要在你的帳號上做。所以每一步都寫了「看到什麼才算對」，主機那一步也寫了萬一不對怎麼退回 |
+
+資料來源：[GitHub：Container registry（GHCR）](https://docs.github.com/en/packages/working-with-a-github-packages-registry/working-with-the-container-registry)、[GitHub：套件的公開／私人](https://docs.github.com/en/packages/learn-github-packages/configuring-a-packages-access-control-and-visibility)、[GitHub：機器的規格](https://docs.github.com/en/actions/reference/runners/github-hosted-runners)、[GitHub：Secrets](https://docs.github.com/en/actions/how-tos/write-workflows/choose-what-workflows-do/use-secrets)、[build-push-action](https://github.com/docker/build-push-action)、[Docker：GitHub Actions 的快取](https://docs.docker.com/build/cache/backends/gha/)
+
+### 1. 學到的觀念
+
+#### 為什麼要在 GitHub 上建映像檔
+
+| | 現在（主機自己建） | 改了之後（GitHub 建、主機下載） |
+|---|---|---|
+| 誰建 | 主機（2 GB）：建前端最吃記憶體，要靠 swap 撐 | GitHub 的機器（16 GB） |
+| 主機更新要多久 | 建前端 1～2 分鐘 | 只下載，幾十秒 |
+| 建的是哪一版 | 主機上 `git pull` 下來的程式，**沒人檢查過** | **CI 全部通過**的那一版 |
+| 舊版留著嗎 | 新的蓋掉舊的 | 每一版都用 commit 編號留在 GHCR，可以退回 |
+
+餐廳比喻：以前每家分店（主機）都在自己的小廚房從頭做每一道菜。現在改成**中央廚房**（GitHub）做好、品管過（CI），裝箱冷凍（映像檔）送到倉庫（GHCR）；分店只要去倉庫領貨（`pull`）、加熱上菜（`up -d`）。
+
+#### 名詞
+
+| 名詞 | 白話 |
+|---|---|
+| registry（映像檔倉庫） | 放映像檔的地方。Docker Hub 是最有名的；**GHCR**（GitHub Container Registry）是 GitHub 的 |
+| `ghcr.io/boris-lai/travel-backend:latest` | 拆開看：倉庫 `ghcr.io` ／ 帳號 `boris-lai`（**一定要小寫**）／ 映像檔名字 `travel-backend` ： 版本名字（tag）`latest` |
+| tag | 映像檔的版本名字。我們每次推兩個：`latest`（最新版，主機平常拉這個）、commit 編號（每一版都留著） |
+| push／pull | 把映像檔推上倉庫／從倉庫拉下來 |
+| `needs` | 「等這些 job 都過了才開始」 |
+| `permissions: packages: write` | 只給「建映像檔」這個 job 推映像檔的權限，其他 job 還是只能讀 |
+| `GITHUB_TOKEN` | GitHub 每次執行自動給的通行證，跑完就失效，不用自己建密碼 |
+| GitHub Secrets | 加密保存的設定。存了之後**看不到內容**，log 裡出現也會變成 `***` |
+| 快取（`type=gha`） | 上次建過、沒改的步驟（例如裝套件）直接拿來用，下次快很多 |
+
+#### 為什麼 PR 只建、不推
+
+PR 的程式還沒被認可、還沒合併。推上去會蓋掉 `latest`，主機下次 `pull` 就會拿到還沒合併的程式。所以 PR 只確認「建得起來」，**只有 main 上的程式才推**。
+
+#### 公開還是私人
+
+| | 公開 | 私人 |
+|---|---|---|
+| 主機怎麼下載 | 直接 `pull`，不用登入 | 主機要先用一把 GitHub 權杖登入，權杖要存在主機上、會過期 |
+| 誰看得到 | 任何人都能下載 | 只有你 |
+
+我們選**公開**：repo 本來就是公開的，映像檔裡只有公開的程式，加上本來就公開的瀏覽器金鑰。**改成公開之後改不回來**，所以上面先確認過裡面沒有秘密。
+
+### 2. 實作步驟
+
+#### 步驟 15：把地圖金鑰放進 GitHub Secrets【瀏覽器】
+
+前端的地圖金鑰是 **build 的時候**寫進程式裡的（第 10 課）。以前在主機上 build，金鑰從主機的 `.env` 來；現在改成在 GitHub 上 build，金鑰就要放在 GitHub。
+
+1. repo 頁面 → 上面的 **Settings** → 左邊 **Secrets and variables** → **Actions**。
+2. **New repository secret**。
+3. **Name**：`NEXT_PUBLIC_GOOGLE_MAPS_API_KEY`（一個字都不能錯）。
+4. **Secret**：金鑰的值。用 VS Code 打開 Mac 上**專案最外層**的 `.env`，複製 `NEXT_PUBLIC_GOOGLE_MAPS_API_KEY=` **等號後面**的那一串（不要連 `NEXT_PUBLIC_GOOGLE_MAPS_API_KEY=` 一起複製，前後不要有空白）。**不要貼給我。**
+5. **Add secret**。
+
+存好之後，清單裡只看得到名字、看不到值，這是正常的。
+
+#### 步驟 16：`ci.yml` 改成「建好映像檔、推到 GHCR」【Mac】
+
+打開 `.github/workflows/ci.yml`。
+
+**① 第 2 行**（最上面的說明）換成：
+
+```yaml
+# 後端、前端兩個檢查同時跑；都過了才建映像檔，push 到 main 時再推到 GHCR（第 2、3 段）
+```
+
+**② 最下面的 `docker:` 整段**：從 `# ---------- 映像檔：兩個 Dockerfile 都建得起來` 那一行開始，一直到檔案結尾，**整段刪掉**，換成：
+
+```yaml
+  # ---------- 映像檔：建好兩個映像檔；push 到 main 時推到 GHCR（第 11 課第 3 段） ----------
+  images:
+    name: 映像檔（建好、推到 GHCR）
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    # 後端、前端的檢查都過了才建：沒過的程式不能變成映像檔、更不能推上去
+    needs: [backend, frontend]
+    # 這個 job 要推映像檔，多給「寫入 packages（GHCR）」的權限
+    permissions:
+      contents: read
+      packages: write
+    # 只有 main 上的程式才推（PR 只建、不推）
+    env:
+      PUSH: ${{ github.event_name != 'pull_request' && github.ref == 'refs/heads/main' }}
+
+    steps:
+      - uses: actions/checkout@v7
+
+      # 前端 build 要地圖金鑰；GitHub Secrets 沒設的話，地圖會壞掉但 build 照樣成功，所以先擋下來
+      - name: 確認地圖金鑰有設定
+        if: env.PUSH == 'true'
+        env:
+          KEY: ${{ secrets.NEXT_PUBLIC_GOOGLE_MAPS_API_KEY }}
+        run: test -n "$KEY" || { echo "::error::GitHub Secrets 裡沒有 NEXT_PUBLIC_GOOGLE_MAPS_API_KEY"; exit 1; }
+
+      # buildx：Docker 進階的建置工具，才能把建過的步驟存進 GitHub 的快取，下次比較快
+      - uses: docker/setup-buildx-action@v4
+
+      # 登入 GHCR：用 GitHub 每次自動給的通行證（GITHUB_TOKEN），不用自己建密碼
+      - if: env.PUSH == 'true'
+        uses: docker/login-action@v4
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      # 兩個名字（tag）：latest＝最新版（主機平常拉這個）；commit 編號＝每一版都留著，要退回上一版時用
+      # GHCR 的名字要全部小寫，所以寫 boris-lai（不是 Boris-lai）
+      - name: 後端映像檔
+        uses: docker/build-push-action@v7
+        with:
+          context: ./backend
+          push: ${{ env.PUSH == 'true' }}
+          tags: |
+            ghcr.io/boris-lai/travel-backend:latest
+            ghcr.io/boris-lai/travel-backend:${{ github.sha }}
+          cache-from: type=gha,scope=backend
+          cache-to: type=gha,mode=max,scope=backend
+
+      - name: 前端映像檔
+        uses: docker/build-push-action@v7
+        with:
+          context: ./frontend
+          push: ${{ env.PUSH == 'true' }}
+          # 對應 Dockerfile 的 ARG（以前是主機的 .env 給的）
+          build-args: |
+            NEXT_PUBLIC_GOOGLE_MAPS_API_KEY=${{ secrets.NEXT_PUBLIC_GOOGLE_MAPS_API_KEY }}
+            BACKEND_URL=http://backend:8000
+          tags: |
+            ghcr.io/boris-lai/travel-frontend:latest
+            ghcr.io/boris-lai/travel-frontend:${{ github.sha }}
+          cache-from: type=gha,scope=frontend
+          cache-to: type=gha,mode=max,scope=frontend
+```
+
+（最前面是 2 個空格，跟上面的 `frontend:` 對齊。）
+
+**③ 檢查寫法**（第 2 段我用的檢查工具，你也可以用；沒有任何輸出就是對的）：
+
+```bash
+cd ~/Desktop/travel-scheduler
+uvx --from actionlint-py actionlint .github/workflows/ci.yml
+```
+
+**④ commit、push**：
+
+```bash
+git add .github
+git commit -m "第 11 課第 3 段：映像檔推到 GHCR"
+git push
+```
+
+#### 步驟 17：看 Actions，找到推上去的映像檔【瀏覽器】
+
+1. **Actions** 分頁 → 最上面那一筆。
+2. 這次的順序：後端、前端**先跑**；兩個都 ✅ 之後，**映像檔（建好、推到 GHCR）**才開始。
+3. 點映像檔那個 job，看步驟：
+
+| 步驟 | 應該看到 |
+|---|---|
+| 確認地圖金鑰有設定 | ✅（❌ 的話是步驟 15 的名字打錯或沒存） |
+| Run docker/login-action | `Login Succeeded!` |
+| 後端映像檔、前端映像檔 | ✅。第一次沒有快取，大概 2～3 分鐘 |
+
+4. 回到 repo 首頁，右邊欄多一個 **Packages**，裡面有 `travel-backend`、`travel-frontend`。點進去，看得到 `latest` 和一串很長的 commit 編號（兩個 tag）。
+
+#### 步驟 18：兩個映像檔都改成公開【瀏覽器】
+
+`travel-backend`、`travel-frontend` **各做一次**：
+
+1. 點進映像檔的頁面 → 右邊的 **Package settings**。
+2. 拉到最下面 **Danger Zone** → **Change visibility**。
+3. 選 **Public** → 輸入映像檔的名字（例如 `travel-backend`）→ 按確認的按鈕。
+
+做完，映像檔頁面上不會再出現 **Private** 的標籤。
+
+> 公開之後**改不回私人**。裡面沒有秘密（上面「查到的、測過的」確認過）。
+
+#### 步驟 19：主機改成下載映像檔：改 `docker-compose.prod.yml`【Mac】
+
+打開 `docker-compose.prod.yml`，改 4 個地方：
+
+**① 最上面的第 2 行**
+
+```yaml
+# 開：docker compose -f docker-compose.prod.yml up -d --build
+```
+
+換成兩行：
+
+```yaml
+# 後端、前端的映像檔由 GitHub Actions 建好、放在 GHCR，主機只下載、不自己建（第 11 課第 3 段）
+# 開／更新：docker compose -f docker-compose.prod.yml pull，再 docker compose -f docker-compose.prod.yml up -d
+```
+
+**② `migrate:` 底下**
+
+```yaml
+    build: ./backend
+    image: travel-backend
+```
+
+換成：
+
+```yaml
+    # IMAGE_TAG 沒設定就用 latest（最新版）；要退回某一版時，設成那一版的 commit 編號
+    image: ghcr.io/boris-lai/travel-backend:${IMAGE_TAG:-latest}
+```
+
+**③ `backend:`、`worker:` 底下**：一樣的兩行（`build: ./backend`、`image: travel-backend`），各換成一行：
+
+```yaml
+    image: ghcr.io/boris-lai/travel-backend:${IMAGE_TAG:-latest}
+```
+
+**④ `frontend:` 底下**：從 `build:` 開始的 6 行（`build:`、`context:`、註解、`args:`、兩行參數），加上 `image: travel-frontend`，**一共 7 行**，換成：
+
+```yaml
+    # 地圖金鑰在 GitHub 上建的時候就寫進去了（GitHub Secrets），主機的 .env 不用再給
+    image: ghcr.io/boris-lai/travel-frontend:${IMAGE_TAG:-latest}
+```
+
+改完檢查（Mac 上有 `.env`、`backend/.env.prod`，這行跑得起來）：
+
+```bash
+cd ~/Desktop/travel-scheduler
+docker compose -f docker-compose.prod.yml config --images
+grep -c "build" docker-compose.prod.yml
+```
+
+| 指令 | 應該看到 |
+|---|---|
+| `config --images` | 7 行：`postgres:17-alpine`、`redis:7-alpine`、`ghcr.io/boris-lai/travel-backend:latest` × 3、`ghcr.io/boris-lai/travel-frontend:latest`、`nginx:1.30.6-alpine` |
+| `grep -c "build"` | `0`（檔案裡已經沒有 `build`，主機不會再自己建） |
+
+```bash
+git add docker-compose.prod.yml
+git commit -m "正式環境改用 GHCR 的映像檔"
+git push
+```
+
+這次 push 也會跑 CI，再推一次映像檔。**等 Actions 三個都 ✅ 再做下一步。**
+
+#### 步驟 20：主機換成下載的映像檔【主機】
+
+```bash
+ssh travel
+cd ~/travel-scheduler
+git pull
+docker compose -f docker-compose.prod.yml pull
+docker compose -f docker-compose.prod.yml up -d
+docker compose -f docker-compose.prod.yml ps --format "table {{.Service}}\t{{.Image}}\t{{.Status}}"
+curl -s https://travel-scheduler.dev/api/health
+```
+
+| 指令 | 應該看到 |
+|---|---|
+| `pull` | `backend`、`frontend` 那幾個在下載（`Pulled`）。**沒有要你登入**，代表步驟 18 的公開成功了 |
+| `up -d` | `migrate`、`backend`、`worker`、`frontend` 被換掉（`Recreated`、`Started`） |
+| `ps` | `backend`、`worker`、`frontend` 的映像檔是 `ghcr.io/boris-lai/…:latest`，狀態 `Up` |
+| `curl` | `{"status":"ok"}` |
+
+再用瀏覽器打開網站：搜尋、打開一個行程，**地圖有出來**（代表 GitHub Secrets 的金鑰有寫進去）。
+
+**萬一網站壞了**，先退回主機自己建的舊映像檔（它們還在主機上），再把狀況貼給我：
+
+```bash
+git checkout ORIG_HEAD -- docker-compose.prod.yml
+docker compose -f docker-compose.prod.yml up -d
+```
+
+`ORIG_HEAD` 是 `git pull` 之前的那一版。修好之後，用 `git checkout HEAD -- docker-compose.prod.yml` 換回新的。
+
+#### 步驟 21：清掉用不到的東西【主機】
+
+**確定網站正常之後**再做（做完就沒辦法用步驟 20 的方法退回了）：
+
+```bash
+docker image rm travel-backend travel-frontend
+docker builder prune -f
+docker image prune -f
+docker system df
+```
+
+| 指令 | 做什麼 |
+|---|---|
+| `docker image rm travel-backend travel-frontend` | 刪掉以前主機自己建的映像檔（已經沒有容器在用） |
+| `docker builder prune -f` | 刪掉以前建映像檔留下的快取（大約 1.8 GB） |
+| `docker image prune -f` | 刪掉沒有名字的舊映像檔 |
+| `docker system df` | 看看現在用了多少 |
+
+#### 步驟 22：以後怎麼更新網站（取代第 10 課步驟 48）
+
+【Mac】改程式 → commit → push → **等 Actions 全部 ✅**。然後【主機】：
+
+```bash
+cd ~/travel-scheduler
+git pull
+docker compose -f docker-compose.prod.yml pull
+docker compose -f docker-compose.prod.yml up -d
+docker image prune -f
+```
+
+| 指令 | 做什麼 |
+|---|---|
+| `git pull` | 拿最新的 `docker-compose.prod.yml`、`nginx` 設定、備份腳本（程式本身已經在映像檔裡了） |
+| `pull` | 下載最新的映像檔（`latest`） |
+| `up -d` | 有換映像檔的容器換成新的；`migrate` 也會再跑，有新的資料庫遷移就會套用 |
+| `docker image prune -f` | 刪掉換下來的舊映像檔 |
+
+- 一定要**等 Actions 跑完**：還沒推上去就 `pull`，拿到的還是舊版。
+- 主機 `.env` 裡的 `NEXT_PUBLIC_GOOGLE_MAPS_API_KEY` 已經用不到了（金鑰在 GitHub Secrets），留著也沒關係。要換地圖金鑰：改 GitHub Secrets，再到 Actions 重跑一次，主機 `pull`、`up -d`。
+- 第 4 段會把這幾行自動化。
+
+#### 步驟 23：回報給我
+
+1. 步驟 17：映像檔那個 job 是不是 ✅、Packages 裡有沒有兩個映像檔。
+2. 步驟 18：兩個都改成公開了嗎。
+3. 步驟 20：`ps` 和 `curl` 的結果；地圖有沒有出來。
+4. 步驟 21：`docker system df` 的結果。
+
+### 3. 這一段結束後
+
+```
+Mac：改程式 → push
+   │
+   ▼
+GitHub Actions
+   ├── 後端（ruff、pytest）  ┐ 同時跑
+   ├── 前端（eslint、build） ┘
+   │        │ 兩個都 ✅
+   │        ▼
+   └── 映像檔：建好兩個映像檔
+            │ 只有 main 才推（PR 只建）
+            ▼
+GHCR（ghcr.io/boris-lai/…，公開）
+   ├── travel-backend:latest、:<commit 編號>
+   └── travel-frontend:latest、:<commit 編號>
+            │
+            ▼  主機：git pull → pull → up -d（目前手動，第 4 段自動）
+Lightsail 主機：不再自己建映像檔
+```
+
+### 4. 跟原專案對照
+
+| 項目 | 原專案（`deploy.yml`） | 我們 |
+|---|---|---|
+| 什麼時候建、推 | 跟 CI **分開**的另一份檔案：push 到 main 就建、推、部署，**不等測試** | 同一份 `ci.yml`，用 `needs` 等測試都過了才建；PR 只建、不推 |
+| action 的版本 | checkout v4、setup-buildx v3、login v3、build-push v5，加 `FORCE_JAVASCRIPT_ACTIONS_TO_NODE24` | 新版（v7、v4、v4、v7），本來就用 Node 24 |
+| 帳號名字轉小寫 | 多一個步驟，把 `github.repository_owner` 轉小寫 | 直接寫 `boris-lai` |
+| `platforms: linux/amd64` | 有寫 | 不用寫：GitHub 的機器和主機都是 amd64 |
+| tag | `latest` ＋ commit 編號 | 一樣 |
+| 快取 | `type=gha` | 一樣 |
+| 地圖金鑰 | GitHub Secrets → `build-args` | 一樣，另外多一步「沒設定就直接失敗」 |
+| 主機上有什麼 | 只有 compose 檔和 `.env`（用 scp 傳過去） | 整個 repo（`git pull` 拿 compose、nginx 設定、備份腳本） |
+
+### 5. 常見踩雷
+
+| 症狀 | 原因 | 解法 |
+|---|---|---|
+| 「確認地圖金鑰有設定」❌：`GitHub Secrets 裡沒有 NEXT_PUBLIC_GOOGLE_MAPS_API_KEY` | 步驟 15 沒存，或名字打錯 | 照步驟 15 再設一次，Actions 頁面按 **Re-run all jobs**（程式沒變，這時候 Re-run 是對的） |
+| 推映像檔時 `denied: permission_denied: write_package` 或 `installation not allowed` | job 少了 `permissions: packages: write` | 對照步驟 16 ② |
+| `repository name must be lowercase` | 名字寫成 `Boris-lai` | GHCR 的名字全部小寫：`boris-lai` |
+| 主機 `pull` 說 `unauthorized` 或 `denied` | 映像檔還是私人的 | 步驟 18 |
+| 主機 `up -d` 說 `pull access denied for travel-backend` | 主機上的 compose 還是舊的（沒 `git pull`） | 先 `git pull` |
+| 主機 `pull` 完，網站還是舊的 | Actions 還沒跑完、映像檔還沒推上去；或推的是 PR（PR 不推） | 等 Actions 全部 ✅，再 `pull`、`up -d` |
+| 網站的地圖不見了 | GitHub Secrets 裡的金鑰值錯了（多複製了空白、或複製到別的金鑰） | 改 GitHub Secrets → Actions 重跑 → 主機 `pull`、`up -d` |
+| 改了主機 `.env` 的地圖金鑰，沒有效 | 金鑰現在是在 GitHub 上 build 時寫進去的 | 改 GitHub Secrets（上一列） |
+
+### 📌 這一段的 3 個重點
+
+1. **中央廚房做好，分店只加熱**：GitHub（16 GB）建映像檔、推到 GHCR；主機（2 GB）只 `pull`、`up -d`。
+2. **測試過了才建，main 才推**：`needs` 等測試；PR 只建不推；每次推 `latest` 和 commit 編號兩個 tag。
+3. **前端金鑰在 build 時寫進去**，所以放 GitHub Secrets；映像檔公開之前，先確認裡面沒有秘密（公開改不回來）。
+
+### 6. 小測驗
+
+（提示：每題都可以用「如果不這樣做，會發生什麼壞事？」來想。）
+
+1. 映像檔的 job 為什麼要 `needs: [backend, frontend]`？不加會怎樣？
+2. 為什麼 PR 只建、不推？
+3. 為什麼除了 `latest`，還要多推一個 commit 編號的 tag？
+4. 主機 `.env` 裡還有 `NEXT_PUBLIC_GOOGLE_MAPS_API_KEY`，改它有用嗎？為什麼？
+
+<details>
+<summary>點開看解答</summary>
+
+1. 不加的話，映像檔的 job 會跟測試同時跑：測試還沒跑完（甚至失敗了），映像檔就已經推上去、蓋掉 `latest`，主機下次 `pull` 就會拿到壞掉的程式。加了 `needs`，測試沒過就不建、不推。
+2. PR 的程式還沒合併、還沒被認可。推上去會蓋掉 `latest`，主機下次 `pull` 就會拿到這個還沒合併的版本。
+3. `latest` 每次都會被新的蓋掉，只留得住最新的一版。用 commit 編號當 tag，每一版都留在 GHCR：新版有問題時，主機可以指定某一個 commit 編號（`IMAGE_TAG`）退回上一版。
+4. 沒有用。這把金鑰是前端 `npm run build` 的時候寫進程式裡的，現在 build 是在 GitHub 上做，用的是 GitHub Secrets 裡的值。主機只下載建好的映像檔，不會再讀 `.env` 裡的這一行。
+
+</details>

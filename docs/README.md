@@ -18,7 +18,7 @@
 | 8 | 登入、權限、分享 | [lesson-08.md](lesson-08.md) | ✅ 完成 |
 | 9 | 畫面美化（照片、動畫、通知、導覽、首頁大圖） | [lesson-09.md](lesson-09.md) | ✅ 完成 |
 | 10 | 部署（Lightsail） | [lesson-10.md](lesson-10.md) | 🚧 第 1、2 段 ✅（Google 配額、預算提醒在第 4 段下上線前設好），第 3 段 ✅（後端、前端、前門 Nginx 在 Mac 上彩排過），第 4 段上 ✅（主機準備好：Lightsail、固定 IP、防火牆、SSH、swap、Docker），第 4 段下 ✅（`http://52.196.225.127` 上線、重開機測試過；AI 找景點加了重試），第 5 段上 ✅（網域 `travel-scheduler.dev`，Cloudflare，僅 DNS），第 5 段下 ✅（`https://travel-scheduler.dev`：Let's Encrypt、自動更新、http／www／IP 都轉到 https），第 6 段（1）備份 ✅（2）監控 ✅（3）程式補強 ✅（4）示範資料 ✅（剩下的城市每天慢慢搜）；（5）README 移到第 11 課之後 |
-| 11 | CI/CD（GitHub Actions）：① 在 Mac 上寫測試（pytest）、ruff；② CI：每次 push 自動跑 ruff、pytest、前端的 lint／型別檢查／建置、兩個 Dockerfile；（③ 在 GitHub 上建映像檔、推到 GHCR；④ CD 自動部署：做完 ①② 再決定） | [lesson-11.md](lesson-11.md) | 🚧 第 1 段 ✅ ／ 第 2 段 ✅（CI 徽章綠色）／ 第 3、4 段待決定 |
+| 11 | CI/CD（GitHub Actions）：① 在 Mac 上寫測試（pytest）、ruff；② CI：每次 push 自動跑 ruff、pytest、前端的 lint／型別檢查／建置、兩個 Dockerfile；（③ 在 GitHub 上建映像檔、推到 GHCR；④ CD 自動部署：做完 ①② 再決定） | [lesson-11.md](lesson-11.md) | 🚧 第 1 段 ✅ ／ 第 2 段 ✅（CI 徽章綠色）／ 第 3 段進行中 ／ 第 4 段 |
 | 12 | 面試準備：從第 1～11 課的講義整理「面試常被問的問題」，附簡短的回答方向（為什麼這樣設計、遇過的問題怎麼解決） | — | ⏳ 第 11 課之後、選修之前 |
 | 13 | （選修）EC2：看時間，也可能用另一個專案學 | — | ⏳ |
 | 14 | （選修）Caddy：把前門從 Nginx 換成 Caddy，比較兩者（Caddy 有網域就自己申請、更新 HTTPS 憑證） | — | ⏳ |
@@ -41,6 +41,8 @@
 > 2026-12-04：考慮過先跳 CI/CD，決定照原計畫：第 10 課第 6 段做完，再做第 11 課。第 11 課之後加第 12 課「面試準備」（從講義整理面試常被問的問題），選修的 EC2、Caddy 改成第 13、14 課。
 >
 > 2026-12-07：第 11 課先做第 1、2 段（測試＋CI），做完再決定要不要做第 3、4 段（在 GitHub 上建映像檔、自動部署）。第 10 課第 6 段（5）README 移到第 11 課之後再寫（可以放 CI 的徽章、寫進部署流程）。
+>
+> 2026-12-08：第 11 課第 1、2 段完成。決定接著做第 3、4 段（GHCR、自動部署），README 等第 11 課全部做完再寫。
 
 ## 我們跟原專案不一樣的地方
 

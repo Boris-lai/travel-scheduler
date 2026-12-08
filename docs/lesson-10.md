@@ -2744,6 +2744,8 @@ docker compose -f docker-compose.prod.yml ps -a
 
 #### 步驟 48：以後怎麼更新（先看就好，不用做）
 
+> 2026-12-08 起改了：映像檔改在 GitHub 上建、主機只下載，更新方式見[第 11 課步驟 22](lesson-11.md)。下面是當時的做法。
+
 【Mac】改完程式 → commit → push。然後【主機】：
 
 ```bash
