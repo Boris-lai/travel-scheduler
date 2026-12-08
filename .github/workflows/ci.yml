@@ -64,7 +64,8 @@ jobs:
       - uses: actions/checkout@v7
 
       # 裝 uv（跟 Mac、Dockerfile 同一版）和 Python 3.13；裝過的套件會存起來，下次比較快
-      - uses: astral-sh/setup-uv@v10
+      # setup-uv 沒有「@v10」這種只寫大版本的標籤，要寫完整的版本號
+      - uses: astral-sh/setup-uv@v10.4.2
         with:
           version: "0.12.2"
           python-version: "3.13"
