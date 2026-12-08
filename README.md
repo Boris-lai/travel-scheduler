@@ -1,5 +1,8 @@
 # Travel Scheduler
 
+[![CI](https://github.com/Boris-lai/travel-scheduler/actions/workflows/ci.yml/badge.svg)](https://github.com/Boris-lai/travel-scheduler/actions/workflows/ci.yml)
+
+
 重寫 Easy Travel Scheduler 的學習專案。教學日誌在 [docs/README.md](docs/README.md)。
 
 這份文件只記「怎麼把專案開起來」。
