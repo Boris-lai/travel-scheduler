@@ -1,6 +1,6 @@
 # 第 11 課：CI/CD（GitHub Actions）
 
-> **狀態**：第 1 段（在 Mac 上寫測試、ruff）✅ ／ 第 2 段（CI）⏳
+> **狀態**：第 1 段（在 Mac 上寫測試、ruff）✅ ／ 第 2 段（CI）✅ ／ 第 3、4 段：待決定
 > **日期**：2026-12-07 ～
 
 ---
@@ -699,7 +699,7 @@ Mac 的開發用 PostgreSQL
 
 | 測試 | 結果 |
 |---|---|
-| 要用的 action 現在最新的版本 | `actions/checkout` v7、`astral-sh/setup-uv` v10、`actions/setup-node` v7。三個都已經用 Node 24 跑，**不用**像原專案那樣加 `FORCE_JAVASCRIPT_ACTIONS_TO_NODE24` |
+| 要用的 action 現在最新的版本 | `actions/checkout` v7、`astral-sh/setup-uv` v10.4.2、`actions/setup-node` v7。setup-uv **只有完整版本號的標籤**（`v10.4.2`），沒有 `v10`（這點我沒測到，2026-12-08 在 GitHub 上才踩到，見踩雷）。三個都已經用 Node 24 跑，**不用**像原專案那樣加 `FORCE_JAVASCRIPT_ACTIONS_TO_NODE24` |
 | 後端：`uv sync --locked` | 照 `uv.lock` 裝好，沒有 `.env` 也沒問題 |
 | 後端：`ruff check .` | `All checks passed!` |
 | 後端：`pytest`（全新的資料庫，沒有任何金鑰） | **14 passed**。`conftest.py` 自己給假金鑰、用 Alembic 建表，不用另外準備什麼 |
@@ -838,7 +838,8 @@ jobs:
       - uses: actions/checkout@v7
 
       # 裝 uv（跟 Mac、Dockerfile 同一版）和 Python 3.13；裝過的套件會存起來，下次比較快
-      - uses: astral-sh/setup-uv@v10
+      # setup-uv 沒有「@v10」這種只寫大版本的標籤，要寫完整的版本號
+      - uses: astral-sh/setup-uv@v10.4.2
         with:
           version: "0.12.2"
           python-version: "3.13"
@@ -953,7 +954,8 @@ git switch -c try-ci
 `backend/main.py` 的 `redis_client.ping()` 改成 `redis_client.pint()`，存檔。
 
 ```bash
-git commit -am "試試看：故意打錯字，看 CI 會不會擋"
+git add backend/main.py
+git commit -m "試試看：故意打錯字，看 CI 會不會擋"
 git push -u origin try-ci
 gh pr create --fill
 gh pr checks --watch
@@ -962,7 +964,7 @@ gh pr checks --watch
 | 指令 | 白話 |
 |---|---|
 | `git switch -c try-ci` | 開一條叫 `try-ci` 的分支，切過去（main 不受影響） |
-| `git commit -am "…"` | 改過的檔案全部 commit（`-a`），訊息寫在後面（`-m`） |
+| `git add backend/main.py`、`git commit -m "…"` | 只 commit `main.py` 這一個檔案（不要用 `-am`：它會把**所有**改過的檔案一起帶走，例如還沒 commit 的講義） |
 | `git push -u origin try-ci` | 把這條分支推上 GitHub |
 | `gh pr create --fill` | 開 PR，標題直接用 commit 訊息 |
 | `gh pr checks --watch` | 在終端機看 CI 跑，全部跑完才結束 |
@@ -978,12 +980,15 @@ gh pr checks --watch
 `pint()` 改回 `ping()`，存檔。
 
 ```bash
-git commit -am "改回 ping"
+git add backend/main.py
+git commit -m "改回 ping"
 git push
 gh pr checks --watch
 ```
 
 （一樣，出現 `no checks reported` 就等 10 秒再打。）三個都 ✅，PR 頁面變成 **All checks have passed**。
+
+**不要按 Re-run**：Re-run 重跑的是**舊的** commit（還是 `pint`），一樣會紅。修好之後 push，GitHub 會拿新的 commit 自動再跑一次。也要**等綠了再關 PR**：關掉的 PR 不會再跑 CI。
 
 **③ 收尾：這個 PR 只是練習，關掉、不要合併**（main 上本來就是對的）
 
@@ -1038,6 +1043,10 @@ travel-scheduler 專案
 | 症狀 | 原因 | 解法 |
 |---|---|---|
 | 三個 job 都是 2～3 秒就 ❌，寫著 `The job was not started because your account is locked due to a billing issue`（2026-12-08 遇到） | 不是程式或工作流程檔的問題，工作**根本沒開始**：GitHub 帳號的付款有狀況（扣款失敗、過期沒付、或是訂 Copilot／調高預算時的「預先授權」沒過），整個帳號的 Actions 都被鎖住，**公開的 repo 也一樣** | 右上角頭像 → **Settings** → **Billing & Licensing**：先看有沒有欠款或付款問題；再到 **Payment information** 把付款方式更新（**Edit**），GitHub 會重新授權，成功就自動解鎖（付款最多 24 小時）。看不到任何要處理的東西，就到 [GitHub Support](https://support.github.com) 請他們檢查。解鎖後：Actions 頁面點 **Re-run all jobs**，或 `gh workflow run ci.yml` |
+| 後端的 job 2 秒就 ❌：`Unable to resolve action astral-sh/setup-uv@v10, unable to find version v10`（2026-12-08 遇到） | `@` 後面是版本的「標籤」。`actions/checkout`、`actions/setup-node` 有 `v7` 這種只寫大版本的標籤（會一直指向最新的 v7.x）；**setup-uv 沒有**，只有 `v10.4.2` 這種完整的版本號 | 改成 `astral-sh/setup-uv@v10.4.2`。更嚴格的寫法是寫 commit 的編號（SHA，setup-uv 的說明就是這樣寫），標籤可以被搬動，SHA 不行 |
+| PR 上修好了，按 Re-run 還是紅的（2026-12-08 遇到） | Re-run 是「同一個 commit 再跑一次」，跑的還是**改壞的那個** commit | 修好後 push 新的 commit，GitHub 會自動跑；Re-run 只用在程式沒變、想再跑一次的時候（例如帳號剛解鎖） |
+| 修好的 commit 沒有跑 CI（2026-12-08 遇到） | PR 已經關掉了：關閉的 PR 不會再觸發 CI | 先 push、等三個都綠，再關 PR |
+| `git commit -am` 把不相干的檔案也 commit 進去（2026-12-08：講義跟著進了練習用的 PR，關掉 PR 後就不見了，已補回） | `-a`＝**所有**改過的檔案 | 先 `git status` 看有哪些；只想 commit 某個檔案就 `git add 檔名`，再 `git commit -m` |
 | push 了，Actions 頁面什麼都沒有 | 檔案位置不對：要是 `.github/workflows/ci.yml`（前面有點、workflows 有 s） | `git ls-files .github` 看路徑對不對 |
 | Actions 頁面寫 `Invalid workflow file` | YAML 縮排錯了（用了 Tab，或沒對齊） | 對照步驟 9，用空格對齊 |
 | `uv sync --locked` 失敗：`The lockfile at uv.lock needs to be updated` | 改了 `pyproject.toml`，`uv.lock` 沒更新或沒 commit | Mac 上 `uv lock`，`uv.lock` 一起 commit |
@@ -1070,3 +1079,12 @@ travel-scheduler 專案
 3. `conftest.py` 自己設了假金鑰，會連到 Google、Gemini 的地方都用 monkeypatch 換成假的了。用真的金鑰：萬一哪個測試漏換，每次 push 都會真的去問、花到額度；金鑰放進 GitHub，也多一個可能外洩的地方。
 
 </details>
+
+### 7. 你的實作紀錄（第 2 段）
+
+| 日期 | 步驟 | 結果 |
+|---|---|---|
+| 2026-12-08 | 9～10 | push 後三個 job 都 2～3 秒就 ❌：GitHub 帳號因為付款問題被鎖住（扣款失敗），跟程式無關。處理好付款、帳號解鎖後重跑 |
+| 2026-12-08 | 11 | 前端 ✅、映像檔 ✅、後端 ❌：`setup-uv@v10` 找不到（我寫錯了版本標籤）→ 改成 `v10.4.2` → **三個都 ✅**（前端 31 秒、後端 45 秒、映像檔 1 分 35 秒；`14 passed`）。只改講義的 commit 沒有跑 CI（`paths-ignore` 有效） |
+| 2026-12-08 | 12 | README 加徽章，CI ✅ |
+| 2026-12-08 | 13 | PR #1：後端 ❌ `AttributeError: 'Redis' object has no attribute 'pint'`，前端、映像檔 ✅（打錯字一樣建得起來）。修好的 commit 沒有跑到 CI：按的是 Re-run（重跑舊的 commit），PR 又先關掉了（踩雷）。PR 已關閉、分支已刪；`git commit -am` 把講義一起帶進 PR，已補回 |
