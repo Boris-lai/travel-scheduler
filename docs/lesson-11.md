@@ -1,6 +1,6 @@
 # 第 11 課：CI/CD（GitHub Actions）
 
-> **狀態**：第 1 段（在 Mac 上寫測試、ruff）✅ ／ 第 2 段（CI）✅ ／ 第 3 段（GHCR）⏳ ／ 第 4 段（CD）
+> **狀態**：第 1 段（在 Mac 上寫測試、ruff）✅ ／ 第 2 段（CI）✅ ／ 第 3 段（GHCR）✅ ／ 第 4 段（CD）⏳
 > **日期**：2026-12-07 ～
 
 ---
@@ -1370,6 +1370,7 @@ curl -s https://travel-scheduler.dev/api/health
 | `git reset --hard origin/main` | `HEAD is now at …`，後面是最新的 commit 訊息 |
 | `pull` | `backend`、`frontend` 那幾個在下載（`Pulled`）。**沒有要你登入**，代表步驟 18 的公開成功了 |
 | `up -d` | `migrate`、`backend`、`worker`、`frontend` 被換掉（`Recreated`、`Started`） |
+| （可能也會看到）`db` 被換掉 | `pull` 也會檢查 `postgres:17-alpine`、`redis:7-alpine` 有沒有新版。這兩個名字只寫到大版本，官方出了小版本（例如 17.11 → 17.12）就會下載、重開。小版本更新資料不會動（2026-12-09 實際遇到：17.12，資料都在）。第 4 段會把版本寫死 |
 | `ps` | `backend`、`worker`、`frontend` 的映像檔是 `ghcr.io/boris-lai/…:latest`，狀態 `Up` |
 | `curl` | `{"status":"ok"}` |
 
@@ -1505,3 +1506,13 @@ Lightsail 主機：不再自己建映像檔
 4. 沒有用。這把金鑰是前端 `npm run build` 的時候寫進程式裡的，現在 build 是在 GitHub 上做，用的是 GitHub Secrets 裡的值。主機只下載建好的映像檔，不會再讀 `.env` 裡的這一行。
 
 </details>
+
+### 7. 你的實作紀錄（第 3 段）
+
+| 日期 | 步驟 | 結果 |
+|---|---|---|
+| 2026-12-08 | 15～18 | GitHub Secrets 設好；CI 三個都 ✅（映像檔 2 分 24 秒，等後端、前端過了才開始）；兩個映像檔改成公開，**沒登入**也讀得到（回 200） |
+| 2026-12-08 | — | 改寫歷史：第 9 課兩個 commit 裡的 `Co-Authored-By` 拿掉，程式、作者、日期完全沒變，強制 push。之後那次 CI 的映像檔只花 37 秒（有快取） |
+| 2026-12-09 | 19 | `docker-compose.prod.yml` 改用 GHCR 的映像檔，CI ✅ |
+| 2026-12-09 | 20 | 第一次的指令沒有在主機上執行到（主機的 git 紀錄裡沒有 `reset`），一行一行重做 → 主機到 `e4b2e79`，`backend`、`worker`、`frontend`、`migrate` 都換成 `ghcr.io/boris-lai/…`，`/api/health` ok。新的前端映像檔裡的地圖金鑰跟以前是同一把（只比對雜湊值）。`db` 也被重開：`pull` 順便抓到 `postgres:17-alpine` 的新小版本 17.12，資料都在（景點 121 個、帳號 1 個） |
+| 2026-12-09 | 21 | 舊映像檔、建置快取清掉：Build Cache 1.8 GB → 0，硬碟用量 7.9 GB → 6.7 GB |
