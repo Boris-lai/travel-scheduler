@@ -1,5 +1,6 @@
 # 正式環境：整個網站一起開（第 10 課）
-# 開：docker compose -f docker-compose.prod.yml up -d --build
+# 後端、前端的映像檔由 GitHub Actions 建好、放在 GHCR，主機只下載、不自己建（第 11 課第 3 段）
+# 開／更新：docker compose -f docker-compose.prod.yml pull，再 docker compose -f docker-compose.prod.yml up -d
 # name：專案名字。跟開發用的 docker-compose.yml 分開，容器、資料庫的資料都不會混在一起
 name: travel-prod
 
@@ -35,8 +36,8 @@ services:
 
   # 資料庫遷移：開站前跑一次 alembic upgrade head，跑完就結束
   migrate:
-    build: ./backend
-    image: travel-backend
+    # IMAGE_TAG 沒設定就用 latest（最新版）；要退回某一版時，設成那一版的 commit 編號
+    image: ghcr.io/boris-lai/travel-backend:${IMAGE_TAG:-latest}
     env_file: ./backend/.env.prod
     environment:
       DATABASE_URL: postgresql+psycopg://travel:${POSTGRES_PASSWORD}@db:5432/travel_scheduler
@@ -47,8 +48,8 @@ services:
         condition: service_healthy
 
   backend:
-    build: ./backend
-    image: travel-backend
+    # IMAGE_TAG 沒設定就用 latest（最新版）；要退回某一版時，設成那一版的 commit 編號
+    image: ghcr.io/boris-lai/travel-backend:${IMAGE_TAG:-latest}
     restart: unless-stopped
     env_file: ./backend/.env.prod
     environment:
@@ -66,8 +67,7 @@ services:
     #   - "127.0.0.1:8001:8000"
 
   worker:
-    build: ./backend
-    image: travel-backend
+    image: ghcr.io/boris-lai/travel-backend:${IMAGE_TAG:-latest}
     restart: unless-stopped
     env_file: ./backend/.env.prod
     environment:
@@ -81,13 +81,8 @@ services:
         condition: service_healthy
     
   frontend:
-    build:
-      context: ./frontend
-      # 建映像檔時就要給（Dockerfile 的 ARG）
-      args:
-        NEXT_PUBLIC_GOOGLE_MAPS_API_KEY: ${NEXT_PUBLIC_GOOGLE_MAPS_API_KEY:?在專案最外層的 .env 設定 NEXT_PUBLIC_GOOGLE_MAPS_API_KEY}
-        BACKEND_URL: http://backend:8000
-    image: travel-frontend
+      # 地圖金鑰在 GitHub 上建的時候就寫進去了（GitHub Secrets），主機的 .env 不用再給
+    image: ghcr.io/boris-lai/travel-frontend:${IMAGE_TAG:-latest}
     restart: unless-stopped
     depends_on:
       - backend
