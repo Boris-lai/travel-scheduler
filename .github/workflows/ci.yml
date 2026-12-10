@@ -1,5 +1,5 @@
 # CI：每次 push 到 main、或開 PR，GitHub 就開幾台乾淨的機器，把檢查全部跑一遍
-# # 後端、前端兩個檢查同時跑；都過了才建映像檔，push 到 main 時再推到 GHCR（第 2、3 段）
+# 後端、前端兩個檢查同時跑；都過了才建映像檔，push 到 main 時再推到 GHCR、部署到主機（第 2～4 段）
 
 name: CI
 
@@ -171,3 +171,39 @@ jobs:
             ghcr.io/boris-lai/travel-frontend:${{ github.sha }}
           cache-from: type=gha,scope=frontend
           cache-to: type=gha,mode=max,scope=frontend
+          
+  # ---------- 部署：SSH 進主機，執行部署腳本（第 11 課第 4 段） ----------
+  deploy:
+    name: 部署到主機
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    # 映像檔推上去了才部署
+    needs: [images]
+    # 只部署 main 上的程式（PR 不部署）
+    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+    # 部署環境 production：部署用的 Secrets 存在這裡，只有 main 拿得到；repo 首頁會多一個部署紀錄
+    environment:
+      name: production
+      url: https://travel-scheduler.dev
+    # 同一時間只跑一個部署；跑到一半的不會被取消
+    concurrency:
+      group: production
+      cancel-in-progress: false
+
+    steps:
+      # 部署專用的金鑰，和主機的指紋（確認連到的真的是我們的主機，不是冒牌的）
+      - name: 準備 SSH
+        env:
+          DEPLOY_SSH_KEY: ${{ secrets.DEPLOY_SSH_KEY }}
+          DEPLOY_KNOWN_HOSTS: ${{ secrets.DEPLOY_KNOWN_HOSTS }}
+        run: |
+          mkdir -p -m 700 ~/.ssh
+          printf '%s\n' "$DEPLOY_SSH_KEY" > ~/.ssh/deploy_key
+          chmod 600 ~/.ssh/deploy_key
+          printf '%s\n' "$DEPLOY_KNOWN_HOSTS" > ~/.ssh/known_hosts
+
+      # 主機只准這把金鑰執行 scripts/deploy.sh；傳過去的只有「要部署哪個 commit」
+      - name: 部署
+        env:
+          DEPLOY_HOST: ${{ secrets.DEPLOY_HOST }}
+        run: ssh -i ~/.ssh/deploy_key -o IdentitiesOnly=yes -o BatchMode=yes "ubuntu@$DEPLOY_HOST" "$GITHUB_SHA"
