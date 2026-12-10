@@ -1,6 +1,6 @@
 # 第 11 課：CI/CD（GitHub Actions）
 
-> **狀態**：第 1 段（在 Mac 上寫測試、ruff）✅ ／ 第 2 段（CI）✅ ／ 第 3 段（GHCR）✅ ／ 第 4 段（CD）⏳
+> **狀態**：✅ 完成（2026-12-10）：第 1 段（在 Mac 上寫測試、ruff）✅ ／ 第 2 段（CI）✅ ／ 第 3 段（GHCR）✅ ／ 第 4 段（CD）✅
 > **日期**：2026-12-07 ～
 
 ---
@@ -1551,7 +1551,7 @@ Lightsail 主機：不再自己建映像檔
 
 | | 第 3 段做完 | 第 4 段做完 |
 |---|---|---|
-| 你要做的 | push → 等 Actions → `ssh` 進主機 → 打 4 行指令 | **push**，然後去喝杯水 |
+| 你要做的 | push → 等 Actions → `ssh` 進主機 → 打 4 行指令（步驟 22：`git pull`、`docker compose -f docker-compose.prod.yml pull`、`docker compose -f docker-compose.prod.yml up -d`、`docker image prune -f`） | **push**，然後去喝杯水 |
 | 部署的是哪一版 | `latest`（不一定是剛剛測過的那一版） | **剛剛測過的那個 commit**（用 commit 編號指定） |
 | 部署完有沒有檢查 | 你自己 `curl` | 腳本自動檢查 `/api/health` |
 | 壞了怎麼辦 | 你自己想辦法 | 自動退回上一次成功的版本，寄信通知你 |
@@ -1752,6 +1752,179 @@ exit
 cd ~/Desktop/travel-scheduler
 chmod +x scripts/deploy.sh
 ```
+
+**`deploy.sh` 白話逐段解說**（看不懂的話先看這裡）
+
+每一段標了要懂到什麼程度：🎯 要能講出來（面試會問）／👀 看得懂大概就好／📖 不用記，查得到就好。
+
+比喻：主機是一家分店，`deploy.sh` 是分店的「換菜單 SOP」。GitHub 是送新菜單來的人，他只能把「要換成哪一版」的單子投進門口的收貨箱，其他事都由分店照 SOP 自己做。
+
+**① 開頭**　📖
+
+```bash
+#!/usr/bin/env bash
+set -euo pipefail
+```
+
+| 寫法 | 白話 |
+|---|---|
+| `#!/usr/bin/env bash` | 「這個檔案用 bash 執行」，所以可以直接打 `./scripts/deploy.sh` |
+| `set -e` | 任何一行出錯就**馬上停**，不要硬做下去 |
+| `set -u` | 用到沒設定過的變數就停（通常是打錯字） |
+| `set -o pipefail` | `A \| B` 這種串起來的指令，A 出錯也算出錯 |
+
+`backup-db.sh` 開頭也是這一行，大部分 bash 腳本都會這樣開頭。
+
+**② 設定值**　👀
+
+```bash
+REPO="$HOME/travel-scheduler"
+LAST_GOOD="$HOME/.deployed-sha"   # 上一次部署成功的版本
+LOG="$HOME/logs/deploy.log"
+HEALTH_URL="https://travel-scheduler.dev/api/health"
+COMPOSE=(docker compose -f docker-compose.prod.yml)
+```
+
+會用到好幾次的東西先取個名字：專案在哪、「上一次成功的版本」記在哪個檔案、紀錄寫到哪、健康檢查的網址。`COMPOSE` 是一串指令，後面寫 `"${COMPOSE[@]}" up -d`，就等於 `docker compose -f docker-compose.prod.yml up -d`，不用每次打那麼長。
+
+**③ `log`**　👀
+
+```bash
+log() { echo "[$(date '+%F %T')] $*"; }
+```
+
+印一行字，前面加上時間，例如 `[2026-12-10 14:03:21] ✅ 部署成功`。
+
+**④ `switch_to`：換成某一版**　🎯（順序和「為什麼先遷移」要能講）
+
+```bash
+switch_to() {
+  local sha=$1
+  git reset --quiet --hard "$sha" &&
+    IMAGE_TAG=$sha "${COMPOSE[@]}" pull --quiet migrate backend worker frontend &&
+    IMAGE_TAG=$sha "${COMPOSE[@]}" run --rm -T migrate &&
+    IMAGE_TAG=$sha "${COMPOSE[@]}" up -d &&
+    "${COMPOSE[@]}" exec -T nginx nginx -t -q &&
+    "${COMPOSE[@]}" exec -T nginx nginx -s reload
+}
+```
+
+| 這一行 | 白話（換菜單 SOP） |
+|---|---|
+| `git reset --hard "$sha"` | 設定檔（compose、nginx）換成那一版：把**菜單**換成新的 |
+| `IMAGE_TAG=$sha … pull …` | 下載那一版的映像檔：把那一版的**便當**領回來。`IMAGE_TAG` 填進 compose 的 `${IMAGE_TAG:-latest}` |
+| `run --rm -T migrate` | **先單獨跑資料庫遷移**：先試做新的醬汁。失敗了，舊的菜還在賣，客人不受影響 |
+| `up -d` | 換上新容器：新菜正式上桌 |
+| `nginx -t`、`nginx -s reload` | 前門（nginx）先檢查新的設定有沒有寫錯，再重新讀（不用重開，客人不會斷線） |
+| 每行最後的 `&&` | 「上一步成功才做下一步」：任何一步失敗，後面都不做，整個 `switch_to` 算失敗 |
+
+**⑤ `healthy`：檢查網站有沒有活著**　🎯（「部署完會檢查」要能講）
+
+```bash
+healthy() {
+  for _ in $(seq 1 30); do
+    if curl -fsS --max-time 5 --resolve travel-scheduler.dev:443:127.0.0.1 "$HEALTH_URL" >/dev/null 2>&1; then
+      return 0
+    fi
+    sleep 2
+  done
+  return 1
+}
+```
+
+最多試 30 次，每次隔 2 秒（共 60 秒）：打 `/api/health`，有回應就算活著（`return 0`）；60 秒都沒回應就算死了（`return 1`）。新容器剛開起來需要幾秒，所以不是只試一次。
+
+`--resolve travel-scheduler.dev:443:127.0.0.1` 的意思是「網址照寫，但直接連**這台主機自己**」。這樣檢查的是這台主機上的 nginx → 前端 → 後端 → 資料庫整條路，不會跑去外面繞一圈。📖
+
+**⑥ 收到的單子對不對**　🎯（安全的關鍵）
+
+```bash
+  local sha="${SSH_ORIGINAL_COMMAND:-${1:-}}"
+  if [[ ! "$sha" =~ ^[0-9a-f]{40}$ ]]; then
+    echo "用法：deploy.sh <40 個字的 commit 編號>" >&2
+    exit 2
+  fi
+```
+
+- 第一行：GitHub 透過 SSH 傳來的字，放在 `SSH_ORIGINAL_COMMAND`；手動執行時，是你打在後面的那個參數。哪個有就用哪個。📖
+- `if` 那段：**只接受「剛好 40 個 0～9、a～f 的字」**（commit 編號的樣子）。`ls /`、`rm -rf ~`、或在編號後面偷塞 `; 其他指令`，全部不合格，直接結束（測過）。比喻：收貨箱只收「菜單編號」，塞別的東西進去一律退回。
+
+**⑦ 紀錄、排隊**　📖
+
+```bash
+  mkdir -p "$(dirname "$LOG")"
+  exec > >(tee -a "$LOG") 2>&1
+
+  exec 9>"$HOME/.deploy.lock"
+  flock -w 600 9
+```
+
+- 前兩行：之後印出來的每一行，**同時**寫進 `~/logs/deploy.log`（所以 GitHub Actions 和主機上都看得到）。
+- 後兩行：拿一張「號碼牌」（鎖）。同一時間只准一個部署在做；別人拿著的話，最多等 10 分鐘。比喻：廚房只有一個爐子，排隊用。
+
+**⑧ 只部署 main 上的版本**　🎯
+
+```bash
+  cd "$REPO"
+  git fetch --quiet origin main
+  if ! git merge-base --is-ancestor "$sha" origin/main; then
+    log "❌ $sha 不是 main 上的 commit，不部署"
+    exit 4
+  fi
+```
+
+先跟 GitHub 確認 main 現在有哪些 commit，再檢查這個編號**是不是 main 上的**。別的分支、PR 裡還沒合併的版本，一律不部署。比喻：只做**總部核准過**的菜單。
+
+**⑨ 部署，成功的話**　🎯
+
+```bash
+  local prev=""
+  if [[ -f "$LAST_GOOD" ]]; then
+    prev=$(<"$LAST_GOOD")
+  fi
+
+  log "🚀 部署 $sha（上一次成功：${prev:-沒有紀錄}）"
+  if switch_to "$sha" && healthy; then
+    echo "$sha" >"$LAST_GOOD"
+    docker image prune -af --filter "until=168h" >/dev/null
+    log "✅ 部署成功"
+    return 0
+  fi
+```
+
+1. 先讀出「上一次成功的版本」（`~/.deployed-sha`），等一下萬一要退回會用到。
+2. `switch_to` 換版本，**而且** `healthy` 檢查通過，才算成功。
+3. 成功：把這一版記成「上一次成功的版本」，清掉 7 天前建的、沒在用的舊映像檔（硬碟才不會越用越滿），印 ✅。
+
+**⑩ 失敗的話：自動退回**　🎯
+
+```bash
+  log "❌ 新版本沒有通過檢查，最後幾行 log："
+  "${COMPOSE[@]}" logs --tail 20 backend frontend || true
+
+  if [[ -n "$prev" && "$prev" != "$sha" ]]; then
+    log "↩️ 退回上一次成功的版本 $prev"
+    if switch_to "$prev" && healthy; then
+      log "↩️ 已退回，網站正常"
+    else
+      log "‼️ 退回也失敗了，要手動處理"
+    fi
+  fi
+  exit 1
+```
+
+1. 印出後端、前端最後 20 行紀錄，方便找原因（`|| true`：就算印不出來也不要停）。
+2. 有「上一次成功的版本」、而且不是同一版，就換回那一版，再檢查一次。比喻：新菜不行，馬上換回上一道確定沒問題的菜。
+3. 最後 `exit 1`：**不管有沒有退回成功，這次部署都算失敗**，GitHub Actions 變紅、寄信給你，你才會知道要去看。
+
+**⑪ 最後兩行**　📖
+
+```bash
+main "$@"
+exit
+```
+
+上面那些都只是「定義」，到這裡才真的開始做。這樣寫是因為部署時 `git reset` 會把 `deploy.sh` 這個檔案**換成新版**；bash 是一邊讀一邊執行的，萬一做到一半讀到新的內容就亂了。把所有事包在 `main` 裡、最後才呼叫，bash 會先把整個檔案讀完再開始。比喻：先把整份 SOP 看完再動手，因為做到一半，牆上的 SOP 會被換成新的。
 
 **③ `docker-compose.prod.yml` 改 3 個地方**
 
@@ -1961,6 +2134,21 @@ pbcopy < /dev/null
 
 （`deploy:` 前面 2 個空格，跟 `images:` 對齊。）
 
+**部署 job 白話逐段解說**
+
+| 這一段 | 白話 | 程度 |
+|---|---|---|
+| `needs: [images]` | 映像檔推上去了才部署（映像檔又要等測試過了，所以測試沒過就不會部署） | 🎯 |
+| `if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'` | 只有 main 上的程式才部署；PR 只測試、不部署 | 🎯 |
+| `environment: name: production` | 用 production 這個部署環境：3 個 Secrets 放在這裡，只有 main 拿得到；每次部署留下紀錄。`url` 是部署紀錄上顯示的網址 | 🎯 |
+| `concurrency: group: production` | 同一時間只准一個部署；新的要等舊的做完。`cancel-in-progress: false`：跑到一半的不准取消（部署做一半就停，網站可能卡在奇怪的狀態） | 👀 |
+| 「準備 SSH」：`mkdir`、`printf … > ~/.ssh/deploy_key`、`chmod 600` | 把 Secrets 裡的私鑰寫成檔案，權限設成只有自己能讀（SSH 規定私鑰不能讓別人讀，不然拒絕使用） | 👀 |
+| 「準備 SSH」：`printf … > ~/.ssh/known_hosts` | 把主機的指紋寫進去，連線時用來確認不是冒牌主機 | 🎯 |
+| 「部署」：`ssh -i ~/.ssh/deploy_key … "ubuntu@$DEPLOY_HOST" "$GITHUB_SHA"` | 用部署專用的金鑰 SSH 進主機，只傳一樣東西：這次的 commit 編號（`GITHUB_SHA`，GitHub 自動給的）。主機收到後一律執行 `deploy.sh` | 🎯 |
+| `-o IdentitiesOnly=yes` | 只用指定的那把金鑰，不要亂試別的 | 📖 |
+| `-o BatchMode=yes` | 不准跳出任何問題等人回答（沒人在旁邊回答）；遇到要問的情況（例如指紋對不上）就直接失敗 | 📖 |
+
+
 ```bash
 uvx --from actionlint-py actionlint .github/workflows/ci.yml
 git add .github
@@ -2108,3 +2296,13 @@ GitHub Actions
 4. GitHub 的機器每次都是全新的，不知道我們主機的指紋長怎樣。不給的話，要嘛連不上（`BatchMode` 不能回答 yes），要嘛只能「第一次看到就相信」：萬一有人冒充我們的主機，GitHub 就會把部署指令送給冒牌貨。給了指紋，對不上就拒絕連線。
 
 </details>
+
+### 7. 你的實作紀錄（第 4 段）
+
+| 日期 | 步驟 | 結果 |
+|---|---|---|
+| 2026-12-10 | 24 | `scripts/deploy.sh`（跟測過的版本一字不差，有執行權限）、`postgres:17.12-alpine`、`redis:7.4.12-alpine`；CI ✅ |
+| 2026-12-10 | 25 | 主機第一次手動部署 `88a0e46`：`✅ 部署成功`（約 40 秒）。`backend`、`worker`、`frontend` 換成 `:88a0e46…`；`db`、`redis` 因為名字改了重開一次；`~/.deployed-sha` 有了第一筆 |
+| 2026-12-10 | 26 | 部署專用的金鑰：`ls`、直接登入都只回 `用法：deploy.sh …`（被擋）；從 Mac 用它部署 `88a0e46` ✅；自己的金鑰照常能登入 |
+| 2026-12-10 | 27～29 | 防火牆 22 開給所有 IPv4；`production` 環境（只准 `main`）＋ 3 個環境 Secrets；push `bdbe4bd` → 4 個 job 全 ✅，**GitHub 自動部署成功**（部署 job 27 秒），repo 多了 Deployments 紀錄 |
+| 2026-12-10 | 30 | 主機手動退回 `88a0e46` ✅ → Actions 的 **Run workflow** 部署回 `bdbe4bd` ✅ |
