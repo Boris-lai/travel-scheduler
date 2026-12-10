@@ -35,7 +35,7 @@ export default function HomeHero({
   return (
     <section className="py-10 sm:py-16">
       <h1 className="text-4xl leading-tight font-black sm:text-6xl">
-        想去哪裡？
+        想去哪裡？😊
       </h1>
       <p className="mt-3 max-w-xl text-ink-2">
         輸入城市，AI 幫你找景點；再把每一天排成一條路線。
