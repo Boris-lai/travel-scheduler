@@ -2019,6 +2019,8 @@ rm ~/Desktop/travel-lightsail.pub
 
 #### 步驟 36：防火牆【Mac】＋【網頁】
 
+> 2026-12-09 起改了：為了讓 GitHub 自動部署，SSH（22）改回開給所有 IPv4，只靠金鑰登入，見[第 11 課第 4 段](lesson-11.md)。下面是當時的做法。
+
 先查你家現在的 IP【Mac】：
 
 ```bash

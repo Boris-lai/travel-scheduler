@@ -1516,3 +1516,595 @@ Lightsail 主機：不再自己建映像檔
 | 2026-12-09 | 19 | `docker-compose.prod.yml` 改用 GHCR 的映像檔，CI ✅ |
 | 2026-12-09 | 20 | 第一次的指令沒有在主機上執行到（主機的 git 紀錄裡沒有 `reset`），一行一行重做 → 主機到 `e4b2e79`，`backend`、`worker`、`frontend`、`migrate` 都換成 `ghcr.io/boris-lai/…`，`/api/health` ok。新的前端映像檔裡的地圖金鑰跟以前是同一把（只比對雜湊值）。`db` 也被重開：`pull` 順便抓到 `postgres:17-alpine` 的新小版本 17.12，資料都在（景點 121 個、帳號 1 個） |
 | 2026-12-09 | 21 | 舊映像檔、建置快取清掉：Build Cache 1.8 GB → 0，硬碟用量 7.9 GB → 6.7 GB |
+
+---
+
+## 第 4 段：CD（push 到 main 就自動部署）
+
+> 2026-12-09 決定：GitHub 用 **SSH** 進主機（22 開給所有 IP，只能用金鑰），另外做一把**只能執行部署腳本**的金鑰（選項 A）。另外考慮過 Tailscale（私人網路，22 繼續鎖著）、主機自己定時檢查。
+
+### 開始前查到的、測過的（2026-12-09）
+
+| 項目 | 結果 |
+|---|---|
+| 主機的 SSH | 只能用金鑰：密碼登入、鍵盤輸入密碼的登入都關著；自動安全更新開著；OpenSSH 9.6p1 |
+| 模擬主機 | 開一台跟主機**一樣**的 Ubuntu 24.04＋OpenSSH 9.6p1，`docker`、`curl` 換成假的（只記下被叫了什麼），用一把測試金鑰跑 14 種情況 |
+| 部署專用的金鑰能做什麼 | **只能**叫 `deploy.sh` 部署 main 上的某個 commit。`ls /`、`rm -rf ~`、`<編號>; touch …`（想偷塞指令）、直接登入、開通道（port forwarding）**全部被擋** |
+| 不是 main 上的 commit | 拒絕部署 |
+| 部署時 git 把腳本自己換掉 | 沒事（腳本最下面的寫法） |
+| 兩個部署同時來 | 第二個排隊，等第一個做完 |
+| 新版的健康檢查沒過 | 自動退回上一次成功的版本，GitHub Actions 仍然顯示失敗（會寄信） |
+| **資料庫遷移失敗** | 一開始的寫法（直接 `up -d`）：用真的 Docker 測，compose **已經先把舊的後端停掉**才發現遷移失敗，網站會斷到退回為止。改成「**先單獨跑遷移，成功了才換容器**」：遷移失敗時舊容器完全沒被動到 |
+| 只改映像檔的名字（`17-alpine` → `17.12-alpine`，內容一樣） | 容器還是會重開一次（實測）。所以這一段第一次部署時，`db`、`redis` 會重開一次，幾秒鐘 |
+| 寫死的版本 | `postgres:17.12-alpine`、`redis:7.4.12-alpine`：跟主機現在跑的映像檔內容編號一模一樣 |
+| GitHub 的部署步驟 | 從一台乾淨的 Ubuntu（跟 GitHub 的機器一樣）照 `ci.yml` **一字不改**跑：成功；主機指紋給錯（模擬冒牌主機）→ 拒絕連線 |
+| 寫法檢查 | `deploy.sh`：shellcheck；`ci.yml`：actionlint；`docker-compose.prod.yml`：`docker compose config`。都沒有問題 |
+| **沒辦法先測的** | 真的主機、你的 GitHub 部署環境和 Secrets、Lightsail 防火牆：所以步驟 25、26 先在主機上**手動**跑通，最後才交給 GitHub |
+
+資料來源：[OpenSSH：authorized_keys 的寫法（`restrict`、`command=`）](https://man.openbsd.org/sshd.8#AUTHORIZED_KEYS_FILE_FORMAT)、[GitHub：部署環境](https://docs.github.com/en/actions/how-tos/deploy/configure-and-manage-deployments/manage-environments)、[GitHub：concurrency](https://docs.github.com/en/actions/how-tos/write-workflows/choose-when-workflows-run/control-workflow-concurrency)、[GitHub：手動執行 workflow](https://docs.github.com/en/actions/how-tos/manage-workflow-runs/manually-run-a-workflow)、[Docker：compose run](https://docs.docker.com/reference/cli/docker/compose/run/)
+
+### 1. 學到的觀念
+
+#### CD 是什麼
+
+**CD**（Continuous Deployment，持續部署）：品管通過，就**自動上菜**。
+
+| | 第 3 段做完 | 第 4 段做完 |
+|---|---|---|
+| 你要做的 | push → 等 Actions → `ssh` 進主機 → 打 4 行指令 | **push**，然後去喝杯水 |
+| 部署的是哪一版 | `latest`（不一定是剛剛測過的那一版） | **剛剛測過的那個 commit**（用 commit 編號指定） |
+| 部署完有沒有檢查 | 你自己 `curl` | 腳本自動檢查 `/api/health` |
+| 壞了怎麼辦 | 你自己想辦法 | 自動退回上一次成功的版本，寄信通知你 |
+
+#### 只准做一件事的鑰匙
+
+GitHub 要進主機，就要給它一把 SSH 金鑰。如果給的是你自己那把，金鑰外洩的話，別人就能登入主機做任何事。
+
+所以另外做一把**部署專用的金鑰**，在主機的 `~/.ssh/authorized_keys` 裡這樣寫：
+
+```
+restrict,command="/home/ubuntu/travel-scheduler/scripts/deploy.sh" ssh-ed25519 AAAA…（公鑰） github-actions-deploy
+```
+
+| 這一行的部分 | 白話 |
+|---|---|
+| `command="…/deploy.sh"` | 用這把金鑰連進來，**不管對方想做什麼，一律只執行 `deploy.sh`**。對方傳的字會放在 `SSH_ORIGINAL_COMMAND` 這個變數裡，交給腳本自己判斷 |
+| `restrict` | 關掉其他額外功能：開通道（port forwarding）、轉送、終端機…… |
+| 後面 | 一般的公鑰 |
+
+`deploy.sh` 只接受「40 個字的 commit 編號」，而且一定要是 main 上的 commit。所以就算這把金鑰外洩，別人最多只能叫主機「部署 main 上已經有的某一版」，不能登入、不能看檔案、不能跑別的指令（測過）。
+
+比喻：給外送員一把鑰匙，但這把鑰匙**只能打開門口的收貨箱**，進不了屋子。
+
+| | 你自己的金鑰（`travel-lightsail`） | 部署專用的金鑰（`travel-deploy`） |
+|---|---|---|
+| 誰在用 | 你 | GitHub Actions |
+| 能做什麼 | 登入、做任何事 | 只能執行 `deploy.sh` |
+| 放在哪 | 你的 Mac | GitHub 的部署環境（production）的 Secrets |
+
+#### 主機指紋（known_hosts）：確認連到的不是冒牌主機
+
+第一次 `ssh` 進主機時，Mac 問過「這是主機的指紋，要相信它嗎？」，你回答 yes，Mac 就把指紋記在 `~/.ssh/known_hosts`。之後每次連線都會比對，不一樣就拒絕連線。
+
+GitHub 的機器每次都是全新的，沒有這份記錄，所以我們把 Mac 記住的那幾行也放進 Secrets（`DEPLOY_KNOWN_HOSTS`）。萬一有人冒充我們的主機，指紋對不上，GitHub 就不會把部署指令送過去（測過）。
+
+#### 部署環境 production
+
+GitHub 的「部署環境」（environment）可以想成一個保險箱：
+
+- 部署用的 3 個 Secrets 放在這裡，**只有 main 分支的工作**拿得到（PR、其他分支拿不到）。
+- 每次部署都會留下紀錄，repo 首頁右邊會多一個 **Deployments**，點進去看得到每一次部署了哪個 commit。
+
+#### `deploy.sh` 做了什麼
+
+```
+收到 commit 編號
+  │ 不是 40 個字 → 拒絕（用法錯誤）
+  │ 不在 main 上 → 拒絕
+  ▼
+排隊（同一時間只准一個部署）
+  ▼
+設定檔切到那一版（git reset）→ 下載那一版的映像檔
+  ▼
+先單獨跑資料庫遷移 ──失敗──┐
+  ▼ 成功                    │
+換上新容器、nginx 重新讀設定 │
+  ▼                         │
+檢查 /api/health（最多等 60 秒）
+  ├─ 活著 → 記下「這一版成功了」→ 清掉 7 天前的舊映像檔 → ✅
+  └─ 沒活著 ────────────────┴→ 退回「上一次成功的版本」→ ❌（Actions 變紅、寄信）
+```
+
+- **為什麼先跑遷移**：直接 `up -d` 的話，compose 會先把舊的後端停掉，才發現遷移失敗，網站就斷了（實測）。先單獨跑，失敗時舊的容器都還在跑。
+- **為什麼退回「上一次成功的版本」，不是「上一個 commit」**：上一個 commit 可能只改了講義，那一次 CI 沒跑，GHCR 上就沒有那一版的映像檔。只有「部署成功過」的版本，一定有映像檔。
+- **退回的限制**：如果新版已經改了資料庫的結構（遷移成功、之後才壞），退回的舊程式要面對新的資料表。我們的遷移都是「加東西」，舊程式通常還能跑；真的不行就要手動處理。
+
+#### 版本寫死
+
+第 3 段看到：`postgres:17-alpine` 只寫到大版本，官方出了小版本，`pull` 就會換掉、重開資料庫。部署應該只換**我們想換的東西**，所以寫死到小版本（跟 `nginx:1.30.6-alpine` 一樣），要升級時自己改、自己部署。
+
+#### 22 對外開，安全嗎
+
+| 風險 | 我們的保護 |
+|---|---|
+| 有人一直猜密碼 | 密碼登入關著，沒有密碼可以猜。機器人會一直來試，但進不來 |
+| 你的金鑰外洩 | 一直都是這個風險（跟 22 開不開無關）：保管好 Mac 上的金鑰 |
+| 部署金鑰外洩 | 只能部署 main 上的版本（`command=` ＋ 腳本檢查） |
+| OpenSSH 出新漏洞 | 主機的自動安全更新開著 |
+
+比第 10 課的「只准你家的 IP」少一層保護，換來 GitHub 能自動部署。順便解決一個問題：你家的 IP 換了（家用網路常常會換），以前會連不進主機。
+
+### 2. 實作步驟
+
+#### 步驟 24：部署腳本、寫死版本【Mac】
+
+**① 新增 `scripts/deploy.sh`**（專案最外層的 `scripts` 資料夾，跟 `backup-db.sh` 放一起）：
+
+```bash
+#!/usr/bin/env bash
+# 自動部署（第 11 課第 4 段）
+#
+# 誰會執行它：
+#   - GitHub Actions：用「部署專用的金鑰」SSH 進來。主機只准這把金鑰執行這個腳本
+#     （~/.ssh/authorized_keys 那一行開頭的 command=），傳過來的只有「要部署哪個 commit」
+#   - 手動：./scripts/deploy.sh <40 個字的 commit 編號>
+#
+# 做的事：
+#   1. 檢查要部署的版本：一定要是 main 上的 commit
+#   2. 設定檔（compose、nginx）切到那一版；映像檔也用那一版（GHCR 上用 commit 編號當 tag）
+#   3. 先跑資料庫遷移，成功了才換上新容器，nginx 重新讀設定
+#   4. 檢查網站有沒有活著；沒活著 → 自動退回上一次成功的版本
+set -euo pipefail
+
+REPO="$HOME/travel-scheduler"
+LAST_GOOD="$HOME/.deployed-sha"   # 上一次部署成功的版本
+LOG="$HOME/logs/deploy.log"
+HEALTH_URL="https://travel-scheduler.dev/api/health"
+COMPOSE=(docker compose -f docker-compose.prod.yml)
+
+log() { echo "[$(date '+%F %T')] $*"; }
+
+# 換成某一版：設定檔、映像檔都用那一版
+# （用 && 串起來：任何一步失敗，後面就不做，整個算失敗）
+switch_to() {
+  local sha=$1
+  git reset --quiet --hard "$sha" &&
+    IMAGE_TAG=$sha "${COMPOSE[@]}" pull --quiet migrate backend worker frontend &&
+    # 先單獨跑資料庫遷移：失敗的話，舊的容器還沒被換掉，網站不會斷
+    IMAGE_TAG=$sha "${COMPOSE[@]}" run --rm -T migrate &&
+    IMAGE_TAG=$sha "${COMPOSE[@]}" up -d &&
+    "${COMPOSE[@]}" exec -T nginx nginx -t -q &&
+    "${COMPOSE[@]}" exec -T nginx nginx -s reload
+}
+
+# 網站有沒有活著：直接問這台主機的 nginx（不經過 DNS），最多等 60 秒
+healthy() {
+  for _ in $(seq 1 30); do
+    if curl -fsS --max-time 5 --resolve travel-scheduler.dev:443:127.0.0.1 "$HEALTH_URL" >/dev/null 2>&1; then
+      return 0
+    fi
+    sleep 2
+  done
+  return 1
+}
+
+main() {
+  # SSH 進來時，GitHub 傳的字放在 SSH_ORIGINAL_COMMAND；手動跑時是第一個參數
+  local sha="${SSH_ORIGINAL_COMMAND:-${1:-}}"
+
+  # 只接受 40 個字的 commit 編號，其他任何東西（例如想執行別的指令）一律拒絕
+  if [[ ! "$sha" =~ ^[0-9a-f]{40}$ ]]; then
+    echo "用法：deploy.sh <40 個字的 commit 編號>" >&2
+    exit 2
+  fi
+
+  # 輸出同時寫進 log 檔（GitHub Actions 上也看得到）
+  mkdir -p "$(dirname "$LOG")"
+  exec > >(tee -a "$LOG") 2>&1
+
+  # 同一時間只准一個部署：別的部署在跑，就最多等 10 分鐘
+  exec 9>"$HOME/.deploy.lock"
+  flock -w 600 9
+
+  cd "$REPO"
+  git fetch --quiet origin main
+  if ! git merge-base --is-ancestor "$sha" origin/main; then
+    log "❌ $sha 不是 main 上的 commit，不部署"
+    exit 4
+  fi
+
+  local prev=""
+  if [[ -f "$LAST_GOOD" ]]; then
+    prev=$(<"$LAST_GOOD")
+  fi
+
+  log "🚀 部署 $sha（上一次成功：${prev:-沒有紀錄}）"
+  if switch_to "$sha" && healthy; then
+    echo "$sha" >"$LAST_GOOD"
+    # 刪掉 7 天前建的、沒在用的映像檔（要退回更舊的版本時，會再從 GHCR 下載）
+    docker image prune -af --filter "until=168h" >/dev/null
+    log "✅ 部署成功"
+    return 0
+  fi
+
+  log "❌ 新版本沒有通過檢查，最後幾行 log："
+  "${COMPOSE[@]}" logs --tail 20 backend frontend || true
+
+  if [[ -n "$prev" && "$prev" != "$sha" ]]; then
+    log "↩️ 退回上一次成功的版本 $prev"
+    if switch_to "$prev" && healthy; then
+      log "↩️ 已退回，網站正常"
+    else
+      log "‼️ 退回也失敗了，要手動處理"
+    fi
+  fi
+  exit 1
+}
+
+# 整個檔案讀完才開始跑：部署時 git 會換掉這個檔案本身，這樣寫才不會跑到一半讀到新的內容
+main "$@"
+exit
+```
+
+**② 給它執行權限**（git 會記住）：
+
+```bash
+cd ~/Desktop/travel-scheduler
+chmod +x scripts/deploy.sh
+```
+
+**③ `docker-compose.prod.yml` 改 3 個地方**
+
+最上面 `# 開／更新：…` 那一行，換成兩行：
+
+```yaml
+# 更新：push 到 main，GitHub Actions 會自動執行 scripts/deploy.sh（第 11 課第 4 段）
+# 手動部署某一版：./scripts/deploy.sh <commit 編號>
+```
+
+`db:` 底下：
+
+```yaml
+    image: postgres:17-alpine
+```
+
+換成：
+
+```yaml
+    # 版本寫死到小版本：部署時不會因為官方出了新版就被換掉、重開；要升級時改這裡
+    image: postgres:17.12-alpine
+```
+
+`redis:` 底下的 `image: redis:7-alpine` 換成：
+
+```yaml
+    image: redis:7.4.12-alpine
+```
+
+**④ 檢查、commit、push**
+
+```bash
+docker compose -f docker-compose.prod.yml config --images
+ls -l scripts/deploy.sh
+git add scripts/deploy.sh docker-compose.prod.yml
+git commit -m "第 11 課第 4 段：部署腳本、資料庫和 Redis 版本寫死"
+git push
+```
+
+| 指令 | 應該看到 |
+|---|---|
+| `config --images` | `postgres:17.12-alpine`、`redis:7.4.12-alpine` |
+| `ls -l` | 最前面有 `x`（例如 `-rwxr-xr-x`），代表可以執行 |
+
+**等 Actions 三個都 ✅ 再做下一步**：步驟 25 要用到這次 push 建出來、用這個 commit 編號當 tag 的映像檔。
+
+#### 步驟 25：在主機上手動部署第一次【主機】
+
+先在主機上手動跑一次，確定腳本在真的主機上沒問題，順便留下第一筆「部署成功」的紀錄（以後退回要用）。
+
+```bash
+ssh travel
+cd ~/travel-scheduler
+git pull
+git log --oneline -1
+./scripts/deploy.sh "$(git rev-parse HEAD)"
+```
+
+| 指令 | 應該看到 |
+|---|---|
+| `git log --oneline -1` | `第 11 課第 4 段：部署腳本、資料庫和 Redis 版本寫死` |
+| `deploy.sh` | `🚀 部署 …（上一次成功：沒有紀錄）`，中間會有一些下載、建立容器的訊息，最後 `✅ 部署成功` |
+
+`git rev-parse HEAD` 會印出現在這個 commit 的完整編號（40 個字），直接交給腳本。
+
+再確認：
+
+```bash
+docker compose -f docker-compose.prod.yml ps --format "table {{.Service}}\t{{.Image}}\t{{.Status}}"
+cat ~/.deployed-sha
+tail -3 ~/logs/deploy.log
+```
+
+| 指令 | 應該看到 |
+|---|---|
+| `ps` | `backend`、`worker`、`frontend` 的映像檔是 `ghcr.io/boris-lai/…:` 後面接一長串 commit 編號（不再是 `latest`）；`db` 是 `postgres:17.12-alpine`、`redis` 是 `redis:7.4.12-alpine`，這兩個剛重開（名字改了，實測會重開一次） |
+| `cat ~/.deployed-sha` | 剛剛那個 commit 編號 |
+| `tail` | 剛剛那幾行紀錄 |
+
+網站打開看看，正常就好。
+
+#### 步驟 26：部署專用的金鑰【Mac】
+
+**① 做一把新金鑰**（`-N ""`：不設密碼，GitHub 才能自己用）：
+
+```bash
+ssh-keygen -t ed25519 -f ~/.ssh/travel-deploy -N "" -C "github-actions-deploy"
+```
+
+會產生兩個檔案：`~/.ssh/travel-deploy`（私鑰，等一下放進 GitHub）、`~/.ssh/travel-deploy.pub`（公鑰，放到主機）。
+
+**② 把公鑰加到主機，前面加上限制**
+
+```bash
+printf 'restrict,command="/home/ubuntu/travel-scheduler/scripts/deploy.sh" %s\n' "$(cat ~/.ssh/travel-deploy.pub)" | ssh travel 'cat >> ~/.ssh/authorized_keys'
+ssh travel 'tail -1 ~/.ssh/authorized_keys | cut -c1-90'
+```
+
+第一行：在 Mac 上組好那一行（限制＋公鑰），透過 SSH 加到主機 `authorized_keys` 的**最後面**（原本的那一行不會動，我事先確認過檔案最後有換行，不會黏在一起）。第二行：看一下最後一行的開頭，應該是 `restrict,command="/home/ubuntu/travel-scheduler/scripts/deploy.sh" ssh-ed25519 …`。
+
+**③ 測試：這把金鑰只能部署**
+
+```bash
+ssh -i ~/.ssh/travel-deploy -o IdentitiesOnly=yes ubuntu@52.196.225.127 ls
+```
+
+應該看到 `用法：deploy.sh <40 個字的 commit 編號>`：想執行 `ls`，被擋下來了。
+
+```bash
+ssh -i ~/.ssh/travel-deploy -o IdentitiesOnly=yes ubuntu@52.196.225.127 "$(git rev-parse HEAD)"
+```
+
+應該看到 `🚀 部署 …（上一次成功：…）` → `✅ 部署成功`（同一版再部署一次，很快）。這就是等一下 GitHub 要做的事。
+
+```bash
+ssh travel 'echo 我自己的金鑰還是可以正常登入'
+```
+
+確認你自己的金鑰沒受影響。
+
+> 現在還是在你家連的，所以第 27 步開防火牆之前也測得到。
+
+#### 步驟 27：防火牆的 22 開給所有 IPv4【網頁】
+
+Lightsail → 主機 `travel-scheduler` →「**Networking**」分頁 → **SSH**（TCP 22）那一行 → 編輯（**Edit rule**）：
+
+- 「Source IP addresses」第一列：你家的 IP 那一列，左邊 **Preset** 改回 **Anywhere IPv4**（右邊會變成 `0.0.0.0/0`）。
+- **不要**加回 IPv6 那一列。
+- 「Lightsail browser SSH client」那兩格會變灰色（來源是 Anywhere，網頁版 SSH 本來就連得到）。
+- 按 **Update rule**。
+
+做完回 Networking 分頁核對：SSH 那一行的來源是 **Any IPv4 address**；HTTP、HTTPS 不動。
+
+#### 步驟 28：GitHub 的部署環境和 3 個 Secrets【瀏覽器＋Mac】
+
+**① 建部署環境**
+
+1. repo → **Settings** → 左邊 **Environments** → **New environment**。
+2. Name：`production` → **Configure environment**。
+3. **Deployment branches**：選 **Selected branches and tags** → **Add deployment branch or tag rule** → Ref type 選 **Branch**、Name pattern 填 `main` → 加入。
+
+**② 加 3 個 Environment secrets**（在同一頁下面的 **Environment secrets** → **Add secret**；**不是**第 3 段那種 repository secret）
+
+| Name | Value 從哪裡來 |
+|---|---|
+| `DEPLOY_HOST` | `52.196.225.127` |
+| `DEPLOY_SSH_KEY` | Mac 執行 `pbcopy < ~/.ssh/travel-deploy`（私鑰複製到剪貼簿，畫面上不會顯示），直接貼上。內容從 `-----BEGIN OPENSSH PRIVATE KEY-----` 到 `-----END OPENSSH PRIVATE KEY-----`，整段都要 |
+| `DEPLOY_KNOWN_HOSTS` | Mac 執行 `ssh-keygen -F 52.196.225.127 \| grep -v '^#' \| pbcopy`（Mac 記住的主機指紋，3 行），直接貼上 |
+
+（表格裡的 `\|` 是 `|`，表格語法的關係才多一個 `\`。）
+
+都貼完，清掉剪貼簿裡的私鑰：
+
+```bash
+pbcopy < /dev/null
+```
+
+#### 步驟 29：`ci.yml` 加上部署【Mac】
+
+打開 `.github/workflows/ci.yml`：
+
+**① 第 2 行**換成：
+
+```yaml
+# 後端、前端兩個檢查同時跑；都過了才建映像檔，push 到 main 時再推到 GHCR、部署到主機（第 2～4 段）
+```
+
+**② 檔案最下面**（映像檔那個 job 的最後一行後面）加上：
+
+```yaml
+  # ---------- 部署：SSH 進主機，執行部署腳本（第 11 課第 4 段） ----------
+  deploy:
+    name: 部署到主機
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    # 映像檔推上去了才部署
+    needs: [images]
+    # 只部署 main 上的程式（PR 不部署）
+    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+    # 部署環境 production：部署用的 Secrets 存在這裡，只有 main 拿得到；repo 首頁會多一個部署紀錄
+    environment:
+      name: production
+      url: https://travel-scheduler.dev
+    # 同一時間只跑一個部署；跑到一半的不會被取消
+    concurrency:
+      group: production
+      cancel-in-progress: false
+
+    steps:
+      # 部署專用的金鑰，和主機的指紋（確認連到的真的是我們的主機，不是冒牌的）
+      - name: 準備 SSH
+        env:
+          DEPLOY_SSH_KEY: ${{ secrets.DEPLOY_SSH_KEY }}
+          DEPLOY_KNOWN_HOSTS: ${{ secrets.DEPLOY_KNOWN_HOSTS }}
+        run: |
+          mkdir -p -m 700 ~/.ssh
+          printf '%s\n' "$DEPLOY_SSH_KEY" > ~/.ssh/deploy_key
+          chmod 600 ~/.ssh/deploy_key
+          printf '%s\n' "$DEPLOY_KNOWN_HOSTS" > ~/.ssh/known_hosts
+
+      # 主機只准這把金鑰執行 scripts/deploy.sh；傳過去的只有「要部署哪個 commit」
+      - name: 部署
+        env:
+          DEPLOY_HOST: ${{ secrets.DEPLOY_HOST }}
+        run: ssh -i ~/.ssh/deploy_key -o IdentitiesOnly=yes -o BatchMode=yes "ubuntu@$DEPLOY_HOST" "$GITHUB_SHA"
+```
+
+（`deploy:` 前面 2 個空格，跟 `images:` 對齊。）
+
+```bash
+uvx --from actionlint-py actionlint .github/workflows/ci.yml
+git add .github
+git commit -m "第 11 課第 4 段：自動部署"
+git push
+```
+
+**看 Actions**：這次有 4 個 job，順序是 後端、前端 → 映像檔 → **部署到主機**。
+
+| 看哪裡 | 應該看到 |
+|---|---|
+| 部署到主機 → 「部署」那一步 | `🚀 部署 <這次的 commit 編號>（上一次成功：…）` → `✅ 部署成功` |
+| 那一次執行的頁面 | 多一個 `production` 的部署，附網址 `https://travel-scheduler.dev` |
+| repo 首頁右邊 | 多一個 **Deployments** |
+
+這次你**沒有 ssh 進主機**，網站就換成新版了。
+
+#### 步驟 30：演練退回上一版（建議做）【主機＋瀏覽器】
+
+**① 在主機上手動退回步驟 24 那一版**
+
+```bash
+ssh travel
+cd ~/travel-scheduler
+git log --format="%H %s" -3
+```
+
+找到 `第 11 課第 4 段：部署腳本、資料庫和 Redis 版本寫死` 那一行，複製前面那 40 個字的編號：
+
+```bash
+./scripts/deploy.sh 貼上剛剛複製的編號
+```
+
+應該 `✅ 部署成功`：網站現在是舊一版。（這次只差一個 `ci.yml`，畫面看不出差別，重點是流程。）
+
+**② 從 GitHub 部署回最新版**
+
+Actions 分頁 → 左邊點 **CI** → 右邊 **Run workflow** → Branch 選 `main` → **Run workflow**。整套跑一遍（測試 → 映像檔 → 部署），部署回最新版。
+
+這就是 `ci.yml` 裡 `workflow_dispatch` 的用處：不用 push，也能叫 GitHub 部署一次。
+
+**③ 確認**
+
+```bash
+cat ~/.deployed-sha
+git log --oneline -1
+```
+
+兩個都是最新的那個 commit。
+
+#### 步驟 31：以後怎麼更新網站（取代步驟 22）
+
+| 情況 | 怎麼做 |
+|---|---|
+| 平常改程式 | Mac 上 commit → **push**。剩下的 GitHub 會做；失敗會寄信給你 |
+| 只改講義（`docs`） | 不會跑 CI，也不會部署（網站沒變，不用部署） |
+| 想退回某一版 | 主機：`./scripts/deploy.sh <那一版的 commit 編號>`（那一版要曾經跑過 CI，GHCR 上才有映像檔） |
+| 想重新部署最新版 | Actions → CI → **Run workflow** |
+| 改了主機上的 `.env` 或 `backend/.env.prod` | 主機：`./scripts/deploy.sh "$(cat ~/.deployed-sha)"`，同一版重新部署，新的設定就會生效 |
+
+- **主機上不要改 git 管的檔案**：每次部署都會 `git reset --hard`，改了會被蓋掉。要改就在 Mac 上改、push。
+- 部署紀錄：主機的 `~/logs/deploy.log`，或 GitHub 的 Actions、Deployments。
+
+#### 步驟 32：回報給我
+
+1. 步驟 25：`deploy.sh` 最後一行、`ps` 的結果。
+2. 步驟 26：三個測試各看到什麼。
+3. 步驟 29：部署那個 job 是不是 ✅。
+4. 步驟 30（有做的話）：退回和部署回最新版的結果。
+
+### 3. 這一段結束後
+
+```
+你：commit → push
+          │
+          ▼
+GitHub Actions
+   ├── 後端（ruff、pytest）  ┐ 同時
+   ├── 前端（eslint、build） ┘
+   ├── 映像檔：建好 → 推到 GHCR（tag：commit 編號）
+   └── 部署到主機（production 環境）
+          │ SSH，用部署專用的金鑰（只能執行 deploy.sh）
+          ▼
+主機：deploy.sh <commit 編號>
+   ├── git reset 到那一版 → 下載那一版的映像檔
+   ├── 資料庫遷移 → 換容器 → nginx 重讀設定
+   └── 檢查 /api/health
+         ├── ✅ 記下這一版
+         └── ❌ 退回上一次成功的版本，Actions 變紅、寄信
+```
+
+### 4. 跟原專案對照
+
+| 項目 | 原專案 | 我們 |
+|---|---|---|
+| GitHub 怎麼進主機 | SSH（`appleboy/ssh-action`），22 對外開 | 一樣用 SSH（GitHub 機器上本來就有的 `ssh`，不用別人寫的 action），22 對外開 |
+| 用哪把金鑰 | 一般的登入金鑰：拿到就能登入主機做任何事 | 部署專用的金鑰：只能執行 `deploy.sh` |
+| 主機指紋 | 沒有檢查 | `DEPLOY_KNOWN_HOSTS`，對不上就不連 |
+| Secrets 放哪 | repository secrets | production 部署環境，只有 main 拿得到 |
+| 要不要等測試 | 不等 | 測試、映像檔都過了才部署 |
+| 部署哪一版 | `latest` | 指定 commit 編號 |
+| 資料庫遷移 | 跟著 `up -d` 一起（失敗時網站會斷） | 先單獨跑，成功了才換容器 |
+| 部署完檢查 | 沒有 | `/api/health`，最多等 60 秒 |
+| 壞了怎麼辦 | 沒辦法退回（部署前 `prune -a` 清掉了所有舊映像檔） | 自動退回上一次成功的版本；也可以手動部署任何一版 |
+| 同時兩個部署 | 沒處理 | GitHub 的 `concurrency` ＋ 主機的 `flock`，排隊 |
+| 部署紀錄 | Actions | Actions、Deployments、主機的 `~/logs/deploy.log` |
+
+### 5. 常見踩雷
+
+| 症狀 | 原因 | 解法 |
+|---|---|---|
+| 步驟 25：`manifest unknown` 或 `not found` | 這一版的映像檔還沒推上去（Actions 還沒跑完） | 等 Actions 三個都 ✅ 再跑一次 |
+| 步驟 25：`Permission denied`（執行 `./scripts/deploy.sh` 時） | 腳本沒有執行權限 | Mac：`chmod +x scripts/deploy.sh` → commit → push → 主機 `git pull` |
+| 部署 job：`Host key verification failed` | `DEPLOY_KNOWN_HOSTS` 是空的或貼錯 | 照步驟 28 重新貼 |
+| 部署 job：`Permission denied (publickey)` | `DEPLOY_SSH_KEY` 沒貼完整（少了 BEGIN／END 那兩行），或主機的 `authorized_keys` 沒加上 | 照步驟 28、26 ② 檢查 |
+| 部署 job：`Connection timed out` | 防火牆的 22 還沒開給所有 IP | 步驟 27 |
+| 部署 job 拿不到 Secrets（變數是空的） | Secrets 放在 repository，不是 production 環境；或環境名字不是 `production` | 照步驟 28 ①② |
+| 部署 job：`用法：deploy.sh <40 個字的 commit 編號>` | 傳過去的不是 commit 編號 | 對照步驟 29 的最後一行 |
+| `❌ … 不是 main 上的 commit` | 在別的分支按了 Run workflow | Branch 選 `main` |
+| 主機上手動改的檔案不見了 | 部署會 `git reset --hard` | 在 Mac 上改、push |
+| 第一次部署時 `db`、`redis` 重開了 | 映像檔的名字改了（寫死版本），實測會重開一次 | 正常，幾秒鐘就好 |
+| 自己的 `ssh travel` 也連不進去了 | 不應該發生（加的是新的一行）。萬一 `authorized_keys` 弄壞了 | 用 Lightsail 網頁版的 SSH 進去修 |
+
+### 📌 這一段的 3 個重點
+
+1. **CD＝品管通過就自動上菜**：push → 測試 → 映像檔 → 部署 → 健康檢查，全部自動；部署的是**剛剛測過的那個 commit**。
+2. **只准做一件事的鑰匙**：`restrict,command=` 讓部署金鑰只能執行 `deploy.sh`；主機指紋防冒牌；Secrets 放 production 環境。
+3. **部署要能退**：先跑遷移再換容器；健康檢查沒過就退回上一次成功的版本；每一版都在 GHCR，指定編號就能部署。
+
+### 6. 小測驗
+
+（提示：每題都可以用「如果不這樣做，會發生什麼壞事？」來想。）
+
+1. 部署專用的金鑰為什麼要加 `restrict,command="…"`？不加的話，金鑰外洩會怎樣？
+2. 為什麼要先單獨跑資料庫遷移，再換容器？
+3. 自動退回時，為什麼退到「上一次部署成功的版本」，而不是「上一個 commit」？
+4. GitHub 的機器為什麼需要 `DEPLOY_KNOWN_HOSTS`？
+
+<details>
+<summary>點開看解答</summary>
+
+1. 不加的話，它就是一把普通的登入金鑰：拿到的人可以登入主機做任何事（看 `.env` 裡的密碼、刪資料庫）。加了以後，用這把金鑰連進來一律只會執行 `deploy.sh`，而腳本只接受 main 上的 commit 編號，最多只能「部署 main 上已經有的某一版」。
+2. 直接 `up -d` 的話，compose 會先把舊的後端換下來，才發現遷移失敗，網站就斷了（實測）。先單獨跑遷移，失敗時舊的容器都還在跑，網站不受影響。
+3. 上一個 commit 可能只改了講義，那一次沒有跑 CI，GHCR 上就沒有那一版的映像檔，退回會失敗。「部署成功過」的版本一定有映像檔，而且確定能跑。
+4. GitHub 的機器每次都是全新的，不知道我們主機的指紋長怎樣。不給的話，要嘛連不上（`BatchMode` 不能回答 yes），要嘛只能「第一次看到就相信」：萬一有人冒充我們的主機，GitHub 就會把部署指令送給冒牌貨。給了指紋，對不上就拒絕連線。
+
+</details>
