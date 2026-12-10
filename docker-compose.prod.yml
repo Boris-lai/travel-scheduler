@@ -1,12 +1,14 @@
 # 正式環境：整個網站一起開（第 10 課）
 # 後端、前端的映像檔由 GitHub Actions 建好、放在 GHCR，主機只下載、不自己建（第 11 課第 3 段）
-# 開／更新：docker compose -f docker-compose.prod.yml pull，再 docker compose -f docker-compose.prod.yml up -d
+# 更新：push 到 main，GitHub Actions 會自動執行 scripts/deploy.sh（第 11 課第 4 段）
+# 手動部署某一版：./scripts/deploy.sh <commit 編號>
 # name：專案名字。跟開發用的 docker-compose.yml 分開，容器、資料庫的資料都不會混在一起
 name: travel-prod
 
 services:
   db:
-    image: postgres:17-alpine
+    # 版本寫死到小版本：部署時不會因為官方出了新版就被換掉、重開；要升級時改這裡
+    image: postgres:17.12-alpine
     restart: unless-stopped
     environment:
       POSTGRES_USER: travel
@@ -21,7 +23,7 @@ services:
       retries: 10
 
   redis:
-    image: redis:7-alpine
+    image: redis:7.4.12-alpine
     restart: unless-stopped
     # 登入的手環（session）存在 Redis。資料放在 volume（redisdata），容器重建也不會不見；
     # appendonly：每個改動馬上記進硬碟，主機突然當機也只會掉一點點
